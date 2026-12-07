@@ -78,7 +78,7 @@ test('downloads renders signed installers, other formats, release metadata, and 
     download({ format: 'zip', filename: 'bitcoin.zip', size: 20 * 1024 * 1024 }),
     download({ platform: 'windows', arch: 'x64', format: 'exe', kind: 'application', signed: false }),
     download({ platform: 'linux', arch: 'x64', format: 'AppImage', kind: 'application' }),
-    download({ platform: 'linux', arch: 'x64', format: 'deb', kind: 'application' }),
+    download({ platform: 'linux', arch: 'arm64', format: 'deb', filename: 'bitcoin-arm64.deb', kind: 'application' }),
   ];
   const html = renderDownloads(manifest({ channel: 'preview', downloads }));
   assert.match(html, /v1\.0\.0/);
@@ -90,5 +90,20 @@ test('downloads renders signed installers, other formats, release metadata, and 
   assert.match(html, /20 MB/);
   assert.match(html, /AppImage/);
   assert.match(html, /DEB/);
+  assert.match(html, /ARM64/);
   assert.match(html, new RegExp(`${repository}/releases`));
+
+  // Stable signed release with Intel Mac + releaseUrl covers remaining metadata branches.
+  const stableHtml = renderDownloads(manifest({
+    channel: 'stable',
+    releaseUrl: 'https://github.com/bloxwap/screensaver/releases/tag/v1.0.0',
+    downloads: [
+      download({ arch: 'arm64', signed: true }),
+      download({ arch: 'x64', filename: 'bitcoin-x64.dmg', signed: true }),
+    ],
+  }));
+  assert.match(stableHtml, /Release notes/);
+  assert.match(stableHtml, /Intel/);
+  assert.doesNotMatch(stableHtml, /Preview release/);
+  assert.doesNotMatch(stableHtml, /unsigned/);
 });

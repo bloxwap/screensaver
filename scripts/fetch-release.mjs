@@ -1,7 +1,7 @@
 import { mkdir, readFile, rename, writeFile } from 'node:fs/promises';
 import { dirname, resolve } from 'node:path';
-import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
+import { runMain } from './lib/cli.mjs';
 import { checksumText, EMPTY_MANIFEST, normalizeManifest, REPOSITORY, validateManifest, verifyReleaseAssets } from './lib/releases.mjs';
 
 const API = `https://api.github.com/repos/${REPOSITORY}`;
@@ -47,9 +47,9 @@ export async function fetchCurrentRelease({ tag, fetchImpl = fetch, log = consol
   return null;
 }
 
-export async function main(args = process.argv.slice(2)) {
+export async function main(args = process.argv.slice(2), { fetchImpl = fetch } = {}) {
   const { values } = parseArgs({ args, options: { tag: { type: 'string' }, output: { type: 'string', default: 'config/releases.json' } } });
-  const manifest = await fetchCurrentRelease({ tag: values.tag });
+  const manifest = await fetchCurrentRelease({ tag: values.tag, fetchImpl });
   const output = resolve(values.output);
   if (!manifest) {
     try {
@@ -68,6 +68,4 @@ export async function main(args = process.argv.slice(2)) {
   console.log(next.channel === 'unreleased' ? 'No public release yet.' : `Using ${next.channel} ${next.tag}: ${next.downloads.length} verified downloads.`);
 }
 
-if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
-  main().catch((error) => { console.error(error.message); process.exitCode = 1; });
-}
+void runMain(import.meta.url, main);

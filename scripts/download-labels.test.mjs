@@ -1,17 +1,9 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { fileURLToPath } from 'node:url';
 import React from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
-import { tsImport } from 'tsx/esm/api';
+import { Downloads } from '../apps/docs/components/downloads';
 import assets from '../config/assets.json' with { type: 'json' };
-
-// Render the production component with old and new public-release fixtures. This
-// checks visible installation guidance and accessible download names together.
-const { Downloads } = await tsImport('../apps/docs/components/downloads.tsx', {
-  parentURL: import.meta.url,
-  tsconfig: fileURLToPath(new URL('../apps/docs/tsconfig.json', import.meta.url)),
-});
 
 function macDownload(asset, format, kind) {
   const filename = `Bloxwap-${asset}-Screensaver-0.2.0-macos-arm64.${format}`;

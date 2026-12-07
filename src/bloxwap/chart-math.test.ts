@@ -6,6 +6,7 @@ test('tick spacing handles invalid prices and rounds to readable intervals', () 
   for (const price of [Number.NaN, Number.POSITIVE_INFINITY, 0, -1]) assert.equal(tickSpacingFor(price), 0.01);
   assert.equal(tickSpacingFor(100), 0.01);
   assert.equal(tickSpacingFor(123.45), 0.02);
+  assert.equal(tickSpacingFor(0.1), 0.00001);
   assert.equal(tickSpacingFor(0.2), 0.00002);
   assert.equal(tickSpacingFor(0.5), 0.00005);
   assert.equal(tickSpacingFor(0.9), 0.0001);
@@ -35,8 +36,10 @@ test('the spline writer handles duplicate x values, flats, reversals, and tangen
   };
   writeSmoothPath([[0, 0], [0, 1], [1, 1], [2, 0], [3, 0]], sink);
   writeSmoothPath([[0, 0], [1, 100], [2, 100], [3, 100]], sink);
+  // Steep slope jump in the same direction forces alpha^2 + beta^2 > 9 clamping.
+  writeSmoothPath([[0, 0], [1, 1], [2, 100], [3, 101]], sink);
   assert.equal(commands[0][0], 'move');
-  assert.equal(commands.filter(command => command[0] === 'cubic').length, 7);
+  assert.equal(commands.filter(command => command[0] === 'cubic').length, 10);
   for (const command of commands) for (const value of command.slice(1)) assert.ok(Number.isFinite(value));
 });
 

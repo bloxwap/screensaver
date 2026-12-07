@@ -176,37 +176,27 @@ export const CHART_BEZIER_P1Y = 0;
 export const CHART_BEZIER_P2X = 0.58;
 export const CHART_BEZIER_P2Y = 1;
 
+const CHART_BEZIER_CX = 3 * CHART_BEZIER_P1X;
+const CHART_BEZIER_BX = 3 * (CHART_BEZIER_P2X - CHART_BEZIER_P1X) - CHART_BEZIER_CX;
+const CHART_BEZIER_AX = 1 - CHART_BEZIER_CX - CHART_BEZIER_BX;
+const CHART_BEZIER_CY = 3 * CHART_BEZIER_P1Y;
+const CHART_BEZIER_BY = 3 * (CHART_BEZIER_P2Y - CHART_BEZIER_P1Y) - CHART_BEZIER_CY;
+const CHART_BEZIER_AY = 1 - CHART_BEZIER_CY - CHART_BEZIER_BY;
+
 /**
- * Evaluate the configured cubic Bézier at time fraction t, solving x(u) with up to six Newton
- * iterations.
+ * Evaluate the configured cubic Bézier at time fraction t, solving x(u) with six Newton
+ * iterations. For ease-in-out (0.42, 0, 0.58, 1), dx/du >= 0.87 everywhere and u stays
+ * strictly within (0, 1) for all t in (0, 1).
  */
 export function evalBezier(t: number): number {
   "worklet";
   if (t <= 0) return 0;
   if (t >= 1) return 1;
-  const p1x = CHART_BEZIER_P1X;
-  const p1y = CHART_BEZIER_P1Y;
-  const p2x = CHART_BEZIER_P2X;
-  const p2y = CHART_BEZIER_P2Y;
   let u = t;
   for (let i = 0; i < 6; i++) {
-    const oneMinusU = 1 - u;
-    const xu =
-      3 * oneMinusU * oneMinusU * u * p1x +
-      3 * oneMinusU * u * u * p2x +
-      u * u * u;
-    const dx =
-      3 * oneMinusU * oneMinusU * p1x +
-      6 * oneMinusU * u * (p2x - p1x) +
-      3 * u * u * (1 - p2x);
-    if (Math.abs(dx) < 1e-6) break;
-    const next = u - (xu - t) / dx;
-    u = next < 0 ? 0 : next > 1 ? 1 : next;
+    const xu = ((CHART_BEZIER_AX * u + CHART_BEZIER_BX) * u + CHART_BEZIER_CX) * u;
+    const dx = (3 * CHART_BEZIER_AX * u + 2 * CHART_BEZIER_BX) * u + CHART_BEZIER_CX;
+    u -= (xu - t) / dx;
   }
-  const oneMinusU = 1 - u;
-  return (
-    3 * oneMinusU * oneMinusU * u * p1y +
-    3 * oneMinusU * u * u * p2y +
-    u * u * u
-  );
+  return ((CHART_BEZIER_AY * u + CHART_BEZIER_BY) * u + CHART_BEZIER_CY) * u;
 }

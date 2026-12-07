@@ -1,6 +1,6 @@
 import { cp, mkdir, readFile, rm, stat, writeFile } from 'node:fs/promises';
 import path from 'node:path';
-import { pathToFileURL } from 'node:url';
+import { runMain } from './lib/cli.mjs';
 import { desktopOptions, parseDesktopArgs } from './lib/desktop-config.cjs';
 
 /** Each edition/OS/architecture owns its staging directory, so matrix jobs cannot mix assets. */
@@ -42,12 +42,10 @@ export async function stageDesktop(input = {}) {
   return options;
 }
 
-if (process.argv[1] && import.meta.url === pathToFileURL(path.resolve(process.argv[1])).href) {
-  try {
-    const options = await stageDesktop(parseDesktopArgs(process.argv.slice(2)));
-    console.log(`Staged ${options.productName} for ${options.platform}/${options.arch}: ${options.stageDirectory}`);
-  } catch (error) {
-    console.error(error instanceof Error ? error.message : error);
-    process.exitCode = 1;
-  }
+export async function main(args = process.argv.slice(2), overrides = {}) {
+  const options = await stageDesktop({ ...parseDesktopArgs(args), ...overrides });
+  console.log(`Staged ${options.productName} for ${options.platform}/${options.arch}: ${options.stageDirectory}`);
+  return options;
 }
+
+void runMain(import.meta.url, main);

@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
 import { createReadStream, readFileSync } from 'node:fs';
-import { readFile, readdir } from 'node:fs/promises';
+import { readFile, readdir, stat } from 'node:fs/promises';
 import { basename, join } from 'node:path';
 
 export const REPOSITORY = 'bloxwap/screensaver';
@@ -114,7 +114,6 @@ export async function createManifest({ directory, version, tag, channel, publish
     }
   }
   if (installers.size !== expected.length) throw new Error(`Expected ${expected.length} installer files, got ${installers.size}`);
-  const { stat } = await import('node:fs/promises');
   const downloads = [];
   for (const item of expected) {
     const file = installers.get(item.filename);

@@ -18,10 +18,14 @@ export function useDisplay() {
     window.addEventListener('offline', updateNetwork);
     if (!nativeHost) document.addEventListener('fullscreenchange', updateFullscreen);
     let hideTimer: ReturnType<typeof setTimeout>;
+    let lastShown = 0;
     const show = () => {
+      const current = performance.now();
+      if (lastShown && current - lastShown < 250) return;
+      lastShown = current;
       setControls(true);
       clearTimeout(hideTimer);
-      hideTimer = setTimeout(() => setControls(false), 4_000);
+      hideTimer = setTimeout(() => { lastShown = 0; setControls(false); }, 4_000);
     };
     if (!nativeHost) {
       window.addEventListener('pointermove', show, { passive: true });
