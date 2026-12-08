@@ -1,14 +1,17 @@
-import { lazy, Suspense, useEffect, useState } from 'react';
+import { lazy, Suspense, useEffect, useMemo, useState } from 'react';
 import NumberFlow from '@number-flow/react';
 import { QRCodeSVG } from 'qrcode.react';
-import { InstallDialog, type InstallPrompt } from './components/InstallDialog';
+import type { InstallPrompt } from './components/InstallDialog';
 import { getAsset, type Asset } from './assets';
 import { feedStatus } from './market/model';
 import { useMarket } from './market/use-market';
 import { useDisplay } from './use-display';
 
 const LiveChart = lazy(() => import('./components/LiveChart').then((module) => ({ default: module.LiveChart })));
+const InstallDialog = lazy(() => import('./components/InstallDialog').then((module) => ({ default: module.InstallDialog })));
 const STATUS_LABEL = { live: 'Live', connecting: 'Connecting', stale: 'Price delayed', offline: 'Offline', reconnecting: 'Reconnecting' };
+const USD_FORMAT = { style: 'currency', currency: 'USD' } as const;
+const NUMBER_TIMING = { duration: 300, easing: 'ease-in-out' } as const;
 
 export default function App() {
   // The native host owns its edition and lifecycle. URL parameters only select
@@ -41,6 +44,11 @@ function AssetScreensaver({ asset, nativeHost, nativePreview }: { asset: Asset; 
     ? new URL('../', location.href).href
     : 'https://bloxwap.github.io/screensaver/';
 
+  const qrCode = useMemo(
+    () => <QRCodeSVG value={asset.tradeUrl} size={410} marginSize={2} level="Q" boostLevel={false} bgColor="#0a0a0a" fgColor="#ffffff" title={`Open ${asset.name} on Bloxwap`} />,
+    [asset.tradeUrl, asset.name],
+  );
+
   useEffect(() => { document.title = `Bloxwap Screensaver · ${asset.name}`; }, [asset.name]);
 
   useEffect(() => {
@@ -61,7 +69,7 @@ function AssetScreensaver({ asset, nativeHost, nativePreview }: { asset: Asset; 
       <div className="asset-pill" role="group" aria-label={market.quote ? `${asset.name} ${market.quote.price.toFixed(2)} US dollars` : `${asset.name}, waiting for price`}>
         <img src={`${import.meta.env.BASE_URL}${asset.icon}`} width="36" height="36" alt="" />
         <span className="asset-symbol" aria-hidden="true">{asset.name}</span>
-        <span className="asset-price" data-testid="header-price" data-price={market.quote?.price.toFixed(2) ?? ''} aria-hidden="true">{market.quote ? <NumberFlow value={market.quote.price} locales="en-US" format={{ style: 'currency', currency: 'USD' }} transformTiming={{ duration: 300, easing: 'ease-in-out' }} /> : '—'}</span>
+        <span className="asset-price" data-testid="header-price" data-price={market.quote?.price.toFixed(2) ?? ''} aria-hidden="true">{market.quote ? <NumberFlow value={market.quote.price} locales="en-US" format={USD_FORMAT} transformTiming={NUMBER_TIMING} /> : '—'}</span>
       </div>
       <div className="connection" role="status" aria-live="polite"><span className="connection-light" /><span className="connection-status">{STATUS_LABEL[status]}</span><span className="connection-source">Hyperliquid</span></div>
     </header>
@@ -75,7 +83,7 @@ function AssetScreensaver({ asset, nativeHost, nativePreview }: { asset: Asset; 
 
     <footer className="qr-block">
       <a href={asset.tradeUrl} target="_blank" rel="noreferrer" aria-label={`Open ${asset.name} on Bloxwap`} className="qr-link">
-        <span className="qr-code"><QRCodeSVG value={asset.tradeUrl} size={410} marginSize={2} level="Q" boostLevel={false} bgColor="#0a0a0a" fgColor="#ffffff" title={`Open ${asset.name} on Bloxwap`} /></span>
+        <span className="qr-code">{qrCode}</span>
         <span className="qr-copy"><strong>Trade {asset.symbol} on Bloxwap <span aria-hidden="true">↗</span></strong><span>The easiest way to trade.</span></span>
       </a>
     </footer>
@@ -88,6 +96,6 @@ function AssetScreensaver({ asset, nativeHost, nativePreview }: { asset: Asset; 
       <button onClick={() => void display.toggleFullscreen()} aria-label={display.fullscreen ? 'Exit full screen' : 'Enter full screen'} title="Full screen"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" aria-hidden="true"><path d="M8 3H3v5m13-5h5v5M3 16v5h5m13-5v5h-5" /></svg></button>
     </nav>}
     {!nativeHost && display.message && <div className="toast" role="status">{display.message}<button onClick={() => display.setMessage('')} aria-label="Dismiss message">×</button></div>}
-    {!nativeHost && installOpen && <InstallDialog asset={asset} onClose={() => setInstallOpen(false)} prompt={prompt} onPromptUsed={() => setPrompt(null)} />}
+    {!nativeHost && installOpen && <Suspense fallback={null}><InstallDialog asset={asset} onClose={() => setInstallOpen(false)} prompt={prompt} onPromptUsed={() => setPrompt(null)} /></Suspense>}
   </main>;
 }

@@ -31,7 +31,25 @@ async function mockPreview(page: Page, symbol: string, price: number) {
   return subscriptions;
 }
 
+async function expectControlTargets(page: Page, selector: string) {
+  const failures = await page.locator(selector).evaluateAll((elements) => {
+    const minimum = matchMedia('(pointer: coarse)').matches ? 48 : 44;
+    return elements.flatMap((element) => {
+      const rect = element.getBoundingClientRect();
+      const style = getComputedStyle(element);
+      if (!rect.width || !rect.height || style.display === 'none' || style.visibility === 'hidden') return [];
+      if (rect.width >= minimum && rect.height >= minimum) return [];
+      return [{
+        label: element.getAttribute('aria-label') || element.textContent?.trim().replace(/\s+/g, ' ').slice(0, 60),
+        width: Math.round(rect.width), height: Math.round(rect.height), minimum,
+      }];
+    });
+  });
+  expect(failures).toEqual([]);
+}
+
 test('homepage presents four assets and three operating systems without starting market streams', async ({ page, baseURL }, info) => {
+  await page.emulateMedia({ reducedMotion: 'reduce' });
   const marketRequests: string[] = [];
   page.on('request', (request) => { if (request.url().includes('api.hyperliquid.xyz')) marketRequests.push(request.url()); });
   page.on('websocket', (socket) => marketRequests.push(socket.url()));
@@ -51,6 +69,9 @@ test('homepage presents four assets and three operating systems without starting
     for (const os of ['Mac', 'Windows', 'Linux']) await expect(row.locator(`td[data-label="${os}"]`)).toBeVisible();
     expect(await row.locator('img').evaluate((image) => (image as HTMLImageElement).complete && (image as HTMLImageElement).naturalWidth > 0)).toBe(true);
   }
+  await expectControlTargets(page, '#nd-nav a, #nd-nav button, .landing-actions a, .preview-link, .release-meta > a, .downloads-footnote > a, .footer-lockup, .footer-col a, .footer-base a');
+  expect(await page.locator('.footer-lockup img').evaluateAll((images) => images.every((image) => (image as HTMLImageElement).complete && (image as HTMLImageElement).naturalWidth > 0))).toBe(true);
+  expect(await page.locator('.landing-description').evaluate((element) => getComputedStyle(element).animationName)).toBe('none');
   expect(marketRequests).toEqual([]);
   expect(errors).toEqual([]);
   await page.screenshot({ path: info.outputPath('landing.png'), fullPage: true });
@@ -99,35 +120,38 @@ test('every installer link matches the published manifest and absent releases ha
 
 test('download cards fit narrow screens and keep preview links keyboard accessible', async ({ page }, info) => {
   await page.emulateMedia({ reducedMotion: 'reduce' });
-  await page.setViewportSize({ width: 320, height: 740 });
-  await page.goto('./');
-  for (const asset of assets) {
-    const row = page.locator(`tr[data-asset="${asset.symbol}"]`);
-    await row.scrollIntoViewIfNeeded();
-    const bounds = await row.boundingBox();
-    expect(bounds!.x).toBeGreaterThanOrEqual(0);
-    expect(bounds!.x + bounds!.width).toBeLessThanOrEqual(320);
-    const preview = row.getByRole('link', { name: `Preview ${asset.name} screensaver` });
-    await preview.focus();
-    await expect(preview).toBeFocused();
-    await expect(preview).toBeVisible();
+  for (const width of [320, 390]) {
+    await page.setViewportSize({ width, height: 740 });
+    await page.goto('./');
+    for (const asset of assets) {
+      const row = page.locator(`tr[data-asset="${asset.symbol}"]`);
+      await row.scrollIntoViewIfNeeded();
+      const bounds = await row.boundingBox();
+      expect(bounds!.x).toBeGreaterThanOrEqual(0);
+      expect(bounds!.x + bounds!.width).toBeLessThanOrEqual(width);
+      const preview = row.getByRole('link', { name: `Preview ${asset.name} screensaver` });
+      await preview.focus();
+      await expect(preview).toBeFocused();
+      await expect(preview).toBeVisible();
+    }
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+    // Capture the fixed mobile navigation in its initial position after scrolling
+    // through each card for the keyboard checks above.
+    await page.evaluate(() => window.scrollTo(0, 0));
+    await expect.poll(() => page.evaluate(() => window.scrollY)).toBe(0);
+    await page.screenshot({ path: info.outputPath(`landing-${width}.png`), fullPage: true });
   }
-  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
-  // Capture the fixed mobile navigation in its initial position after scrolling
-  // through each card for the keyboard checks above.
-  await page.evaluate(() => window.scrollTo(0, 0));
-  await expect.poll(() => page.evaluate(() => window.scrollY)).toBe(0);
-  await page.screenshot({ path: info.outputPath('landing-320.png'), fullPage: true });
 });
 
 for (const asset of assets) {
-  test(`${asset.symbol} direct preview loads, reloads, and returns to downloads`, async ({ page, baseURL }) => {
+  test(`${asset.symbol} direct preview loads, reloads, and returns to downloads`, async ({ page, baseURL }, info) => {
     const subscriptions = await mockPreview(page, asset.symbol, asset.price);
     const response = await page.goto(`preview/?asset=${asset.symbol}`);
     expect(response?.status()).toBe(200);
     await expect(page.getByTestId('price')).toHaveAttribute('aria-label', `${asset.name} ${asset.price.toFixed(2)} US dollars`);
     await expect(page.getByRole('link', { name: `Open ${asset.name} on Bloxwap`, exact: true })).toHaveAttribute('href', `https://bloxwap.app/trade/${asset.symbol}`);
     expect(subscriptions).toEqual([asset.symbol, asset.symbol]);
+    if (asset.symbol === 'BTC') await page.screenshot({ path: info.outputPath('preview-btc.png'), fullPage: true });
     await page.reload();
     await expect(page).toHaveTitle(`Bloxwap Screensaver · ${asset.name}`);
     await expect(page.getByTestId('price')).toHaveAttribute('aria-label', `${asset.name} ${asset.price.toFixed(2)} US dollars`);
@@ -139,15 +163,50 @@ for (const asset of assets) {
   });
 }
 
-test('installation docs support direct navigation and static search is available', async ({ page, request }) => {
-  const response = await page.goto('docs/installation/');
-  expect(response?.status()).toBe(200);
-  await expect(page.getByRole('heading', { level: 1 })).toContainText(/install/i);
+test('installation docs support direct navigation, accessible controls, and static search', async ({ page, request, browserName }, info) => {
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  await page.context().grantPermissions(browserName === 'webkit' ? ['clipboard-read'] : ['clipboard-read', 'clipboard-write']);
+  for (const width of [1440, 390]) {
+    await page.setViewportSize({ width, height: 900 });
+    const response = await page.goto('docs/installation/');
+    expect(response?.status()).toBe(200);
+    await expect(page.getByRole('heading', { level: 1 })).toContainText(/install/i);
+    await expectControlTargets(page, '#nd-subnav a, #nd-subnav button, #nd-sidebar a, #nd-sidebar button, #nd-toc a, #nd-page .group\\/heading button, #nd-page figure.shiki button[aria-live], #nd-page .edit-on-github, #nd-page .page-nav > a');
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+    await page.screenshot({ path: info.outputPath(`docs-${width}.png`), fullPage: true });
+  }
+
+  const copy = page.getByRole('button', { name: 'Copy Text', exact: true }).first();
+  await copy.scrollIntoViewIfNeeded();
+  await copy.click();
+  await expect.poll(() => page.evaluate(() => navigator.clipboard.readText())).toBe('chmod +x ./bloxwap-screensaver.AppImage\n./bloxwap-screensaver.AppImage');
+  await page.locator('[data-search-full]:visible, [data-search=""]:visible').first().click();
+  const searchInput = page.getByRole('combobox', { name: 'Search' });
+  await searchInput.fill('installation');
+  await expect(page.getByRole('listbox')).toContainText('Installation');
+  await expectControlTargets(page, '.search-header input, .search-header button, #fd-search-list [role="option"]');
+  await page.screenshot({ path: info.outputPath('docs-search.png'), fullPage: true });
+  await page.keyboard.press('Escape');
+  await expect(searchInput).toHaveCount(0);
+
   await page.reload();
   await expect(page.getByRole('heading', { level: 1 })).toContainText(/install/i);
   const search = await request.get('search.json');
   expect(search.status()).toBe(200);
   expect((await search.text()).toLowerCase()).toContain('install');
+});
+
+test('landing and docs reflow at 390px with 200 percent text and reduced motion', async ({ page }, info) => {
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  await page.setViewportSize({ width: 390, height: 844 });
+  for (const [name, path] of [['landing', './'], ['docs', 'docs/installation/']]) {
+    await page.goto(path);
+    await page.evaluate(() => { document.documentElement.style.fontSize = '200%'; });
+    await expect(page.getByRole('heading', { level: 1 })).toBeVisible();
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+    expect(await page.evaluate(() => getComputedStyle(document.documentElement).scrollBehavior)).toBe('auto');
+    await page.screenshot({ path: info.outputPath(`${name}-390-text200.png`) });
+  }
 });
 
 test.describe('preview service-worker isolation', () => {

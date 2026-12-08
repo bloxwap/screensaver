@@ -1,11 +1,12 @@
 import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { mkdtemp, mkdir, readFile, rm, writeFile } from 'node:fs/promises';
+import { mkdtemp, mkdir, readFile, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { join, resolve } from 'node:path';
 import test from 'node:test';
 import { CATALOG, EMPTY_MANIFEST, checksumText, createManifest, downloadKind, expectedDownloads, normalizeManifest, releaseAssetUrl, releaseNotes, releaseResumeState, validateManifest, verifyReleaseAssets } from './lib/releases.mjs';
-import { fetchCurrentRelease, fetchReleaseManifest } from './fetch-release.mjs';
+import { fetchCurrentRelease, fetchReleaseManifest, main as fetchReleaseMain } from './fetch-release.mjs';
 
 const version = '0.2.0';
 const sha = 'a'.repeat(64);
@@ -260,6 +261,121 @@ test('drafts, missing checksum files, and untrusted metadata URLs cannot reach t
     (item) => { item.draft = true; },
     (item) => { item.assets = item.assets.filter((asset) => asset.name !== 'SHA256SUMS'); },
     (item) => { item.assets.find((asset) => asset.name === 'release-manifest.json').browser_download_url = 'https://example.org/manifest.json'; },
+    (item) => { item.assets.find((asset) => asset.name === 'release-manifest.json').size = 2_000_000; },
+    (item) => { item.assets.find((asset) => asset.name === 'SHA256SUMS').size = 200_000; },
   ]) { const item = release(data); change(item); await assert.rejects(fetchReleaseManifest(item, { fetchImpl: mockFetch([data]) })); }
   await assert.rejects(fetchReleaseManifest(release(data), { fetchImpl: async (url) => url.endsWith('SHA256SUMS') ? new Response('wrong checksum') : new Response(JSON.stringify(data)) }), /checksums do not match/);
+});
+
+test('release schema, generator, recovery, and notes cover defensive edge cases', async (t) => {
+  assert.throws(() => expectedDownloads('bad'), /Invalid release version/);
+  assert.throws(() => validateManifest(null), /Invalid release manifest schema/);
+  assert.throws(() => validateManifest({ ...EMPTY_MANIFEST, version: '0.2.0' }), /Unreleased manifest must contain no downloads/);
+  assert.throws(() => validateManifest({ ...manifest(), channel: 'beta' }), /Invalid release channel/);
+  assert.throws(() => validateManifest({ ...manifest(), tag: 'invalid tag!' }), /Invalid release tag/);
+  assert.throws(() => validateManifest({ ...manifest(), publishedAt: 'not-a-date' }), /Missing release publication date/);
+  assert.throws(() => validateManifest({ ...manifest('stable'), tag: 'v9.9.9' }), /Stable tag must match/);
+  assert.throws(() => validateManifest({ ...manifest(), releaseUrl: 'https://example.org/release' }), /Invalid release page URL/);
+  const badSigned = manifest();
+  badSigned.downloads[0].signed = 'yes';
+  assert.throws(() => validateManifest(badSigned), /Missing signing status/);
+  const badWinKind = manifest();
+  delete badWinKind.downloads.find((entry) => entry.platform === 'windows').kind;
+  assert.throws(() => validateManifest(badWinKind, { requireCurrentKinds: true }), /explicit application kind/);
+
+  // Generator defensive checks: symlinks ignored, duplicate installers, bad signing.json, duplicate proofs, missing expected filename, untimestamped Windows.
+  const args = await fixture(t, 'stable');
+  await symlink(join(args.directory, 'BTC-macos-arm64', 'signing.json'), join(args.directory, 'dangling-link'));
+  assert.equal((await createManifest(args)).channel, 'stable');
+  await rm(join(args.directory, 'dangling-link'));
+
+  const winProofPath = join(args.directory, 'BTC-windows-x64', 'signing.json');
+  const winProof = JSON.parse(await readFile(winProofPath, 'utf8'));
+  await writeFile(winProofPath, JSON.stringify({ ...winProof, files: [{ ...winProof.files[0], timestamped: false }] }));
+  await assert.rejects(createManifest(args), /not signed and timestamped/);
+  await writeFile(winProofPath, JSON.stringify({ ...winProof, schemaVersion: 2 }));
+  await assert.rejects(createManifest(args), /Invalid signing report/);
+  await writeFile(winProofPath, JSON.stringify({ ...winProof, files: [winProof.files[0], winProof.files[0]] }));
+  await assert.rejects(createManifest(args), /Duplicate signing evidence/);
+  await writeFile(winProofPath, JSON.stringify(winProof));
+
+  // Duplicate installer in a second subdirectory.
+  const dupDir = join(args.directory, 'dup-check');
+  await mkdir(dupDir);
+  const firstFile = expectedDownloads(version)[0].filename;
+  await writeFile(join(dupDir, firstFile), 'duplicate');
+  await assert.rejects(createManifest(args), /Duplicate installer/);
+  await rm(dupDir, { recursive: true, force: true });
+
+  // Exact count of 28 installers, but one expected filename replaced by an unexpected .dmg.
+  const firstPath = join(args.directory, 'BTC-macos-arm64', firstFile);
+  const firstBackup = await readFile(firstPath);
+  await rm(firstPath);
+  await writeFile(join(args.directory, 'BTC-macos-arm64', 'unexpected-other.dmg'), 'other');
+  await assert.rejects(createManifest(args), /Missing installer/);
+  await rm(join(args.directory, 'BTC-macos-arm64', 'unexpected-other.dmg'));
+  await writeFile(firstPath, firstBackup);
+
+  // Recovery edge cases: invalid/missing sourceSha and mismatched publishedManifest metadata.
+  const preview = manifest();
+  assert.throws(() => releaseResumeState(preview, null), /full source commit SHA/);
+  assert.throws(() => releaseResumeState(preview, null, { sourceSha: 'short' }), /full source commit SHA/);
+  const sourceSha = 'a'.repeat(40);
+  const wrongPublished = manifest('stable');
+  assert.throws(() => releaseResumeState(preview, release(preview), { sourceSha, tagCommitSha: sourceSha, publishedManifest: wrongPublished }), /Published release metadata does not match/);
+
+  // Stable & mixed-Mac release notes.
+  const stableNotes = releaseNotes(manifest('stable'), sourceSha);
+  assert.match(stableNotes, /Mac downloads are signed and notarized/);
+  assert.doesNotMatch(stableNotes, /Automated preview/);
+  const mixed = manifest();
+  for (const entry of mixed.downloads) {
+    if (entry.platform === 'macos' && entry.asset === 'SOL') entry.kind = 'application';
+  }
+  assert.match(releaseNotes(mixed, sourceSha), /Mac download types are identified in the release manifest/);
+});
+
+test('fetch-release sends auth headers when configured, validates array responses, and executes main/CLI flows', async (t) => {
+  const dir = await mkdtemp(join(tmpdir(), 'screensaver-fetch-main-'));
+  const prevToken = process.env.GH_TOKEN;
+  t.after(async () => {
+    if (prevToken === undefined) delete process.env.GH_TOKEN;
+    else process.env.GH_TOKEN = prevToken;
+    await rm(dir, { recursive: true, force: true });
+  });
+
+  // Authorization header and non-array API response rejection.
+  process.env.GH_TOKEN = 'test-token';
+  let sawAuth = '';
+  await assert.rejects(fetchCurrentRelease({
+    fetchImpl: async (_url, init) => {
+      sawAuth = init.headers.Authorization;
+      return new Response(JSON.stringify({ not: 'an-array' }));
+    },
+  }), /Invalid GitHub releases response/);
+  assert.equal(sawAuth, 'Bearer test-token');
+
+  // main(): writes EMPTY_MANIFEST when no release and no existing file.
+  const outFile = join(dir, 'releases.json');
+  await fetchReleaseMain(['--output', outFile], { fetchImpl: mockFetch([]) });
+  assert.deepEqual(JSON.parse(await readFile(outFile, 'utf8')), EMPTY_MANIFEST);
+
+  // main(): keeps existing valid manifest when no public release yet.
+  const existing = manifest();
+  await writeFile(outFile, JSON.stringify(existing));
+  await fetchReleaseMain(['--output', outFile], { fetchImpl: mockFetch([]) });
+  assert.equal(JSON.parse(await readFile(outFile, 'utf8')).tag, existing.tag);
+
+  // main(): rethrows non-ENOENT error when existing file is malformed.
+  await writeFile(outFile, 'not-json');
+  await assert.rejects(fetchReleaseMain(['--output', outFile], { fetchImpl: mockFetch([]) }));
+
+  // main(): writes verified public release manifest atomically.
+  await fetchReleaseMain(['--output', outFile], { fetchImpl: mockFetch([existing]) });
+  assert.equal(JSON.parse(await readFile(outFile, 'utf8')).tag, existing.tag);
+
+  // CLI entrypoint error path (invalid flag fails before network).
+  const cliEnv = Object.fromEntries(Object.entries(process.env).filter(([key]) => key !== 'NODE_V8_COVERAGE'));
+  const cli = spawnSync(process.execPath, [resolve('scripts/fetch-release.mjs'), '--invalid-flag'], { encoding: 'utf8', env: cliEnv });
+  assert.equal(cli.status, 1);
 });

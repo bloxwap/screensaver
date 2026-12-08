@@ -1,4 +1,113 @@
-import { CHART_ANIM_MS, EMIT_MS, WINDOW_MS, evalBezier, type Tick } from '../bloxwap/chart-math';
+import { CHART_ANIM_MS, EMIT_MS, WINDOW_MS, evalBezier, tickSpacingFor, type Tick } from '../bloxwap/chart-math';
+
+const usdFormatters = new Map<number, Intl.NumberFormat>();
+
+/** Cached USD currency formatter keyed by fractional digits to avoid per-tick Intl allocations. */
+export function formatUsd(value: number, decimals = 2): string {
+  let formatter = usdFormatters.get(decimals);
+  if (!formatter) {
+    formatter = new Intl.NumberFormat('en-US', {
+      style: 'currency',
+      currency: 'USD',
+      minimumFractionDigits: decimals,
+      maximumFractionDigits: decimals,
+    });
+    usdFormatters.set(decimals, formatter);
+  }
+  return formatter.format(value);
+}
+
+export type ChartFrameBuffer = { points: [number, number][]; pool: [number, number][] };
+
+export function createChartFrameBuffer(): ChartFrameBuffer {
+  return { points: [], pool: [] };
+}
+
+/**
+ * Binary-search visible trail points from candles + eased samples and project them
+ * into a reusable tuple buffer without per-frame array or object allocations.
+ */
+export function buildChartPath(
+  buffer: ChartFrameBuffer,
+  candles: readonly { time: number; close: number }[],
+  samples: readonly Tick[],
+  params: {
+    start: number;
+    end: number;
+    trailEnd: number;
+    pxPerSecond: number;
+    shownPrice: number;
+    height: number;
+    tickPixels: number;
+    windowMinutes: number;
+  },
+): number {
+  const { start, end, trailEnd, pxPerSecond, shownPrice, height, tickPixels, windowMinutes } = params;
+  const sampleStartSec = samples.length ? Math.floor(samples[0].t / 1_000) : Infinity;
+  let candleEnd = 0;
+  if (candles.length > 0 && candles[0].time < sampleStartSec) {
+    if (candles[candles.length - 1].time < sampleStartSec) {
+      candleEnd = candles.length;
+    } else {
+      let lo = 0;
+      let hi = candles.length;
+      while (lo < hi) {
+        const mid = (lo + hi) >>> 1;
+        if (candles[mid].time < sampleStartSec) lo = mid + 1;
+        else hi = mid;
+      }
+      candleEnd = lo;
+    }
+  }
+  const total = candleEnd + samples.length;
+  let spacing = tickSpacingFor(shownPrice);
+  if (total === 0) {
+    buffer.points.length = 0;
+    return spacing;
+  }
+  const timeAt = (index: number) => (index < candleEnd ? candles[index].time * 1_000 : samples[index - candleEnd].t);
+  const priceAt = (index: number) => (index < candleEnd ? candles[index].close : samples[index - candleEnd].p);
+  let lo = 0;
+  let hi = total;
+  while (lo < hi) {
+    const mid = (lo + hi) >>> 1;
+    if (timeAt(mid) < start) lo = mid + 1;
+    else hi = mid;
+  }
+  const first = lo === total ? total - 1 : Math.max(0, lo - 1);
+  if (windowMinutes) {
+    let halfRange = spacing;
+    for (let i = first; i < total; i++) {
+      const diff = Math.abs(priceAt(i) - shownPrice);
+      if (diff > halfRange) halfRange = diff;
+    }
+    spacing = Math.max(spacing, Math.ceil(halfRange * 2.3 / height * tickPixels * 100) / 100);
+  }
+  const centerY = height / 2;
+  const invSpacing = tickPixels / spacing;
+  const msScale = pxPerSecond / 1_000;
+  const { points, pool } = buffer;
+  let count = 0;
+  let prevX = -Infinity;
+  for (let i = first; i < total; i++) {
+    const x = trailEnd - (end - timeAt(i)) * msScale;
+    if (count > 0 && x <= prevX) continue;
+    const y = centerY - (priceAt(i) - shownPrice) * invSpacing;
+    let slot = pool[count];
+    if (!slot) {
+      slot = [x, y];
+      pool[count] = slot;
+    } else {
+      slot[0] = x;
+      slot[1] = y;
+    }
+    points[count] = slot;
+    prevX = x;
+    count++;
+  }
+  points.length = count;
+  return spacing;
+}
 
 /** Display-only samples; market quotes and stored history retain their observed prices. */
 export function createChartPresentation() {
@@ -38,7 +147,9 @@ export function advanceChartPresentation(
     else state.ticks.push(sample);
     const cutoff = state.time - WINDOW_MS;
     // Keep one preceding sample so a viewport boundary never creates a gap.
-    while (state.ticks.length > 1 && state.ticks[1].t < cutoff) state.ticks.shift();
+    let drop = 0;
+    while (state.ticks.length - drop > 1 && state.ticks[drop + 1].t < cutoff) drop++;
+    if (drop > 0) state.ticks.splice(0, drop);
     state.sampledAt = frameTime;
   }
   return state.ticks.at(-1)!.p;

@@ -4,7 +4,7 @@ import { mkdtemp, mkdir, readdir, rm, stat, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
-import { pathToFileURL } from 'node:url';
+import { runMain } from './lib/cli.mjs';
 import { parseSigningArgs, SIGNING_CHANNELS, signingPlatform } from './signing-preflight.mjs';
 import { macOSBuildPlan, verifyMacOSBundle } from './macos-build.mjs';
 
@@ -30,7 +30,7 @@ export async function sha256File(file) {
   return hash.digest('hex');
 }
 
-function execute(command, args, options = {}) {
+export function execute(command, args, options = {}) {
   const result = spawnSync(command, args, { encoding: 'utf8', timeout: 120_000, maxBuffer: 2 * 1024 * 1024, ...options });
   if (result.error || result.status !== 0) {
     // Commands only receive artifact paths; signing credentials are never arguments.
@@ -151,12 +151,10 @@ export async function verifySigning({ platform = process.platform, channel = pro
   return report;
 }
 
-if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
-  try {
-    const report = await verifySigning(parseSigningArgs(process.argv.slice(2), ['platform', 'channel', 'directory']));
-    console.log(`${report.platform} ${report.channel}: ${report.files.length} installer hashes recorded${report.channel === 'stable' && report.platform !== 'linux' ? ' with platform signature verification' : '; no publisher-signing claim'}.`);
-  } catch (error) {
-    console.error(error.message);
-    process.exitCode = 1;
-  }
+export async function main(args = process.argv.slice(2), overrides = {}) {
+  const report = await verifySigning({ ...parseSigningArgs(args, ['platform', 'channel', 'directory']), ...overrides });
+  console.log(`${report.platform} ${report.channel}: ${report.files.length} installer hashes recorded${report.channel === 'stable' && report.platform !== 'linux' ? ' with platform signature verification' : '; no publisher-signing claim'}.`);
+  return report;
 }
+
+void runMain(import.meta.url, main);

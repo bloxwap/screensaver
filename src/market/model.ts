@@ -51,15 +51,66 @@ export function toPoint(time: number, price: number, source: PricePoint['source'
 
 /** One point per second; bounded storage even when the display runs for weeks. */
 export function mergePoints(history: PricePoint[], live: PricePoint[], now: number): PricePoint[] {
+  const minTime = (now - HISTORY_MS) / 1_000;
+  const maxTime = now / 1_000 + 5;
   const points = new Map<number, PricePoint>();
-  for (const point of [...history, ...live]) {
-    if (point.time < (now - HISTORY_MS) / 1_000 || point.time > now / 1_000 + 5) continue;
-    if (!Number.isFinite(point.time) || positive(point.close) === null) continue;
-    const existing = points.get(point.time);
-    if (existing?.source === 'live' && point.source === 'history') continue;
-    points.set(point.time, point);
+  const ingest = (list: PricePoint[]) => {
+    for (let i = 0; i < list.length; i++) {
+      const point = list[i];
+      if (!Number.isFinite(point.time) || point.time < minTime || point.time > maxTime || positive(point.close) === null) continue;
+      const existing = points.get(point.time);
+      if (existing?.source === 'live' && point.source === 'history') continue;
+      points.set(point.time, point);
+    }
+  };
+  ingest(history);
+  ingest(live);
+  const merged: PricePoint[] = [];
+  let sorted = true;
+  let previousTime = -Infinity;
+  for (const point of points.values()) {
+    if (point.time < previousTime) sorted = false;
+    previousTime = point.time;
+    merged.push(point);
   }
-  return [...points.values()].sort((a, b) => a.time - b.time).slice(-MAX_POINTS);
+  if (!sorted) merged.sort((a, b) => a.time - b.time);
+  return merged.length > MAX_POINTS ? merged.slice(-MAX_POINTS) : merged;
+}
+
+/** O(1) amortized tail update/append on an already-sorted series, with binary-insert fallback. */
+export function appendPoint(points: PricePoint[], point: PricePoint, now: number): PricePoint[] {
+  const minTime = (now - HISTORY_MS) / 1_000;
+  const maxTime = now / 1_000 + 5;
+  if (!Number.isFinite(point.time) || point.time < minTime || point.time > maxTime || positive(point.close) === null) {
+    return points;
+  }
+  if (points.length > 0 && points[0].time < minTime) {
+    let drop = 1;
+    while (drop < points.length && points[drop].time < minTime) drop++;
+    points.splice(0, drop);
+  }
+  const lastIndex = points.length - 1;
+  if (lastIndex < 0 || point.time > points[lastIndex].time) {
+    points.push(point);
+  } else if (point.time === points[lastIndex].time) {
+    if (!(points[lastIndex].source === 'live' && point.source === 'history')) points[lastIndex] = point;
+  } else {
+    let lo = 0;
+    let hi = lastIndex;
+    while (lo < hi) {
+      const mid = (lo + hi) >>> 1;
+      if (points[mid].time < point.time) lo = mid + 1;
+      else hi = mid;
+    }
+    const existing = points[lo];
+    if (existing.time === point.time) {
+      if (!(existing.source === 'live' && point.source === 'history')) points[lo] = point;
+    } else {
+      points.splice(lo, 0, point);
+    }
+  }
+  if (points.length > MAX_POINTS) points.splice(0, points.length - MAX_POINTS);
+  return points;
 }
 
 export function candlePoints(candles: { t: number; T: number; c: string; s: string }[], now: number, symbol: AssetSymbol = DEFAULT_ASSET.symbol): PricePoint[] {

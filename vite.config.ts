@@ -1,7 +1,35 @@
+import { createHash } from 'node:crypto';
+import { readdir, readFile } from 'node:fs/promises';
+import { extname, join, relative, sep } from 'node:path';
 import { defineConfig, type Plugin } from 'vite';
 import react from '@vitejs/plugin-react';
 import { VitePWA, type ManifestOptions } from 'vite-plugin-pwa';
 import assets from './config/assets.json' with { type: 'json' };
+
+const PRECACHE_EXTENSIONS = new Set(['.js', '.css', '.html', '.svg', '.png', '.woff2', '.ttf', '.wasm', '.txt', '.webmanifest']);
+const PRECACHE_EXCLUDED = new Set(['sw.js', 'trayTemplate.png']);
+
+async function walkDist(directory: string, root = directory): Promise<{ url: string; revision: string | null; size: number }[]> {
+  const entries = await readdir(directory, { withFileTypes: true });
+  const results: { url: string; revision: string | null; size: number }[] = [];
+  for (const entry of entries) {
+    const fullPath = join(directory, entry.name);
+    if (entry.isDirectory()) {
+      results.push(...await walkDist(fullPath, root));
+      continue;
+    }
+    if (!entry.isFile()) continue;
+    const url = relative(root, fullPath).split(sep).join('/');
+    if (PRECACHE_EXCLUDED.has(url) || /^workbox-.*\.js$/.test(url)) continue;
+    if (!PRECACHE_EXTENSIONS.has(extname(entry.name))) continue;
+    const data = await readFile(fullPath);
+    const revision = /^assets\/.*-[A-Za-z0-9_-]{8}\.[a-z0-9]+$/.test(url)
+      ? null
+      : createHash('md5').update(data).digest('hex');
+    results.push({ url, revision, size: data.length });
+  }
+  return results;
+}
 
 const manifest: Partial<ManifestOptions> = {
   name: 'Bloxwap Screensaver',
@@ -62,7 +90,23 @@ export default defineConfig({
       includeAssets: ['icon.svg', 'apple-touch-icon.png'],
       manifest,
       workbox: {
-        globPatterns: ['**/*.{js,css,html,svg,png,woff2,ttf,wasm,txt,webmanifest}'],
+        // Walk dist directly via manifestTransforms to avoid workbox-build's bundled glob@11/minimatch@11 mismatch.
+        globPatterns: [],
+        manifestTransforms: [
+          async (entries) => {
+            const seen = new Set(entries.map((entry) => entry.url));
+            const discovered = await walkDist('dist');
+            const manifest = [...entries];
+            for (const item of discovered) {
+              if (!seen.has(item.url)) {
+                seen.add(item.url);
+                manifest.push(item);
+              }
+            }
+            manifest.sort((a, b) => a.url.localeCompare(b.url));
+            return { manifest, warnings: [] };
+          },
+        ],
         // Only the application shell is cached. Prices always come from Hyperliquid.
         navigateFallback: 'index.html',
         cleanupOutdatedCaches: true,

@@ -6,7 +6,7 @@ import { fileURLToPath } from 'node:url';
 import { spawnSync } from 'node:child_process';
 import { signingPreflight } from './signing-preflight.mjs';
 
-function execute(command, args, options = {}) {
+export function execute(command, args, options = {}) {
   const { sensitive = false, ...spawnOptions } = options;
   const result = spawnSync(command, args, { encoding: 'utf8', timeout: 120_000, maxBuffer: 2 * 1024 * 1024, ...spawnOptions });
   if (result.error || result.status !== 0) {

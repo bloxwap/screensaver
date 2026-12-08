@@ -1,23 +1,38 @@
 import { HttpTransport } from '@bloxwap/hyperliquid/transport/http';
 import { WebSocketTransport } from '@bloxwap/hyperliquid/transport/websocket';
-import { InfoClient } from '@bloxwap/hyperliquid/api/info/client';
-import { SubscriptionClient } from '@bloxwap/hyperliquid/api/subscription/client';
+import { candleSnapshot, type CandleSnapshotParameters, type CandleSnapshotResponse } from '@bloxwap/hyperliquid/api/info/candleSnapshot';
+import { l2Book, type L2BookEvent, type L2BookParameters } from '@bloxwap/hyperliquid/api/subscription/l2Book';
+import { activeAssetCtx, type ActiveAssetCtxEvent, type ActiveAssetCtxParameters } from '@bloxwap/hyperliquid/api/subscription/activeAssetCtx';
 import { DEFAULT_ASSET, getAsset, type Asset } from '../assets';
-import { HISTORY_MS, bookQuote, candlePoints, initialSnapshot, mergePoints, positive, toPoint, type MarketSnapshot } from './model';
+import { HISTORY_MS, appendPoint, bookQuote, candlePoints, initialSnapshot, mergePoints, positive, toPoint, type MarketSnapshot } from './model';
 
 export type FeedServices = {
-  info: Pick<InfoClient, 'candleSnapshot'>;
+  info: {
+    candleSnapshot: (params: CandleSnapshotParameters, options?: AbortSignal | { signal?: AbortSignal }) => Promise<CandleSnapshotResponse>;
+  };
   createTransport: () => WebSocketTransport;
-  createSubscriptions: (transport: WebSocketTransport) => Pick<SubscriptionClient, 'l2Book' | 'activeAssetCtx'>;
+  createSubscriptions: (transport: WebSocketTransport) => {
+    l2Book: (params: L2BookParameters, listener: (data: L2BookEvent) => void) => Promise<unknown>;
+    activeAssetCtx: (params: ActiveAssetCtxParameters, listener: (data: ActiveAssetCtxEvent) => void) => Promise<unknown>;
+  };
 };
 
 /** One read-only connection shared by the price, chart and market summary. */
 export function startMarketFeed(publish: (snapshot: MarketSnapshot) => void, asset: Asset = DEFAULT_ASSET, services: Partial<FeedServices> = {}): () => void {
   const symbol = getAsset(asset.symbol).symbol;
   const abort = new AbortController();
-  const info = services.info ?? new InfoClient({ transport: new HttpTransport({ timeout: 10_000 }) });
+  const info = services.info ?? (() => {
+    const http = new HttpTransport({ timeout: 10_000 });
+    return {
+      candleSnapshot: (params: CandleSnapshotParameters, options?: AbortSignal | { signal?: AbortSignal }) =>
+        candleSnapshot({ transport: http }, params, options),
+    };
+  })();
   const createTransport = services.createTransport ?? (() => new WebSocketTransport());
-  const createSubscriptions = services.createSubscriptions ?? ((transport: WebSocketTransport) => new SubscriptionClient({ transport }));
+  const createSubscriptions = services.createSubscriptions ?? ((ws: WebSocketTransport) => ({
+    l2Book: (params: L2BookParameters, listener: (data: L2BookEvent) => void) => l2Book({ transport: ws }, params, listener),
+    activeAssetCtx: (params: ActiveAssetCtxParameters, listener: (data: ActiveAssetCtxEvent) => void) => activeAssetCtx({ transport: ws }, params, listener),
+  }));
   const state = initialSnapshot();
   let transport: WebSocketTransport | null = null;
   let retry: ReturnType<typeof setTimeout> | undefined;
@@ -71,7 +86,7 @@ export function startMarketFeed(publish: (snapshot: MarketSnapshot) => void, ass
       const quote = bookQuote(book, Date.now(), state.quote, symbol);
       if (!quote) return;
       state.quote = quote;
-      state.points = mergePoints(state.points, [toPoint(quote.time, quote.price, 'live')], Date.now());
+      state.points = appendPoint(state.points, toPoint(quote.time, quote.price, 'live'), Date.now());
       emit();
     }).catch(() => {
       if (stopped || current !== transport) return;

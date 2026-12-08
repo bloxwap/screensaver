@@ -1,4 +1,4 @@
-import { pathToFileURL } from 'node:url';
+import { runMain } from './lib/cli.mjs';
 
 export const SIGNING_CHANNELS = ['preview', 'stable'];
 
@@ -62,12 +62,10 @@ export function parseSigningArgs(argv, allowed = ['platform', 'channel']) {
   return args;
 }
 
-if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
-  try {
-    const result = signingPreflight(parseSigningArgs(process.argv.slice(2)));
-    console.log(`${result.platform} ${result.channel}: ${result.signingRequired ? 'signing credentials configured; artifact verification still required' : 'no publisher-signing claim'}.`);
-  } catch (error) {
-    console.error(error.message);
-    process.exitCode = 1;
-  }
+export function main(args = process.argv.slice(2)) {
+  const result = signingPreflight(parseSigningArgs(args));
+  console.log(`${result.platform} ${result.channel}: ${result.signingRequired ? 'signing credentials configured; artifact verification still required' : 'no publisher-signing claim'}.`);
+  return result;
 }
+
+void runMain(import.meta.url, main);

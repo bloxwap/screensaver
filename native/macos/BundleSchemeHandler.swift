@@ -90,15 +90,16 @@ final class BundleSchemeHandler: NSObject, WKURLSchemeHandler {
         return candidate
     }
 
+    private static let mimeTypes: [String: String] = [
+        "html": "text/html; charset=utf-8", "js": "text/javascript; charset=utf-8", "mjs": "text/javascript; charset=utf-8",
+        "css": "text/css; charset=utf-8", "json": "application/json", "webmanifest": "application/manifest+json",
+        "wasm": "application/wasm", "svg": "image/svg+xml", "png": "image/png", "jpg": "image/jpeg", "jpeg": "image/jpeg",
+        "webp": "image/webp", "gif": "image/gif", "ico": "image/x-icon", "woff": "font/woff", "woff2": "font/woff2",
+        "ttf": "font/ttf", "otf": "font/otf", "txt": "text/plain; charset=utf-8", "map": "application/json",
+    ]
+
     static func mimeType(for fileExtension: String) throws -> String {
-        let types = [
-            "html": "text/html; charset=utf-8", "js": "text/javascript; charset=utf-8", "mjs": "text/javascript; charset=utf-8",
-            "css": "text/css; charset=utf-8", "json": "application/json", "webmanifest": "application/manifest+json",
-            "wasm": "application/wasm", "svg": "image/svg+xml", "png": "image/png", "jpg": "image/jpeg", "jpeg": "image/jpeg",
-            "webp": "image/webp", "gif": "image/gif", "ico": "image/x-icon", "woff": "font/woff", "woff2": "font/woff2",
-            "ttf": "font/ttf", "otf": "font/otf", "txt": "text/plain; charset=utf-8", "map": "application/json",
-        ]
-        guard let value = types[fileExtension.lowercased()] else { throw NativeScreenSaverError.unsupportedResource }
+        guard let value = mimeTypes[fileExtension.lowercased()] else { throw NativeScreenSaverError.unsupportedResource }
         return value
     }
 }

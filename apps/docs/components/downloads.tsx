@@ -1,6 +1,6 @@
 import Link from 'next/link';
-import { asset as assetUrl, repository } from '@/lib/site';
-import { macInstallationSummary, macPackageDescription, macPackageLabel, type ReleaseDownloadKind } from '@/lib/releases';
+import { asset as assetUrl, repository } from '../lib/site';
+import { macInstallationSummary, macPackageDescription, macPackageLabel, type ReleaseDownloadKind } from '../lib/releases';
 
 export type ScreenAsset = {
   symbol: string;

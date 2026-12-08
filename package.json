@@ -11,7 +11,9 @@
     "dev": "vite --host 127.0.0.1 --open",
     "build": "node scripts/third-party-notices.mjs && node scripts/tsc-or-tsrs.mjs --noEmit && vite build",
     "preview": "vite preview --host 127.0.0.1",
-    "test": "tsx --test src/market/*.test.ts src/components/*.test.ts desktop/*.test.cjs scripts/*.test.mjs",
+    "test": "TSX_TSCONFIG_PATH=apps/docs/tsconfig.json tsx --test src/market/*.test.ts src/components/*.test.ts src/bloxwap/*.test.ts desktop/*.test.cjs scripts/*.test.mjs",
+    "coverage": "TSX_TSCONFIG_PATH=apps/docs/tsconfig.json node --import tsx --experimental-test-coverage --test-coverage-lines=100 --test-coverage-functions=100 --test-coverage-branches=100 --test src/market/*.test.ts src/components/*.test.ts src/bloxwap/*.test.ts desktop/*.test.cjs scripts/*.test.mjs",
+    "bench": "TSX_TSCONFIG_PATH=apps/docs/tsconfig.json node --import tsx scripts/bench.mjs",
     "test:browser": "playwright test",
     "test:macos": "node scripts/macos-smoke.mjs",
     "desktop": "npm run build && install-electron && electron .",
@@ -53,11 +55,13 @@
     "vite-plugin-pwa": "2.0.0"
   },
   "overrides": {
-    "glob@^11": "14.0.2",
-    "minimatch@^9": "11.0.1",
-    "minimatch@^10": "11.0.1",
+    "glob@^11": "14.0.6",
+    "minimatch@^9": "11.0.10",
+    "minimatch@^10": "11.0.10",
     "next": "16.4.6",
-    "tiny-secp256k1": "2.2.5"
+    "tiny-secp256k1": "2.2.5",
+    "cross-spawn": "7.1.1",
+    "tar": "^8"
   },
   "workspaces": [
     "apps/docs"

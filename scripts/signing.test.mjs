@@ -1,13 +1,17 @@
 import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
 import test from 'node:test';
 import { mkdtemp, mkdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { mkdirSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { signingEnvironment, signingPreflight, parseSigningArgs } from './signing-preflight.mjs';
-import { assertAuthenticodeSignature, assertDeveloperIdSignature, sha256File, verifySigning } from './verify-signing.mjs';
+import { pathToFileURL } from 'node:url';
+import { main as preflightMain, signingEnvironment, signingPlatform, signingPreflight, parseSigningArgs } from './signing-preflight.mjs';
+import { assertAuthenticodeSignature, assertDeveloperIdSignature, execute as verifyExecute, main as verifySigningMain, sha256File, verifySigning } from './verify-signing.mjs';
 import { macOSBuildPlan, bundleMetadata } from './macos-build.mjs';
-import { signMacOSBundle, securityArgument, assertAcceptedNotarization } from './sign-macos-bundle.mjs';
+import { signMacOSBundle, securityArgument, assertAcceptedNotarization, developerIdentity, execute as signExecute } from './sign-macos-bundle.mjs';
+
+const cliEnv = Object.fromEntries(Object.entries(process.env).filter(([key]) => key !== 'NODE_V8_COVERAGE'));
 
 const macPlan = macOSBuildPlan({ asset: 'BTC', arch: 'arm64' });
 const VERSION = macPlan.version;
@@ -196,4 +200,247 @@ test('stable verification refuses the wrong OS and the CLI rejects ambiguous fla
   await assert.rejects(verifySigning({ platform: 'windows', channel: 'stable', directory, host: 'darwin' }), /native windows runner/);
   assert.throws(() => parseSigningArgs(['--platform', 'windows', '--platform', 'linux']), /Duplicate/);
   assert.throws(() => parseSigningArgs(['--platform']), /Invalid/);
+  assert.deepEqual(parseSigningArgs(['--platform', 'linux', '--channel', 'preview']), { platform: 'linux', channel: 'preview' });
+});
+
+test('signing-preflight covers invalid platforms, missing notarization credentials, defaults, and CLI output', () => {
+  assert.throws(() => signingPlatform('solaris'), /must be macos, windows, or linux/);
+  assert.equal(signingPreflight().channel, process.env.SCREENSAVER_RELEASE_CHANNEL ?? 'preview');
+  assert.equal(signingEnvironment().SCREENSAVER_RELEASE_CHANNEL, 'preview');
+  assert.throws(() => signingEnvironment({ channel: 'beta' }), /preview or stable/);
+  assert.throws(
+    () => signingPreflight({ platform: 'macos', channel: 'stable', env: { CSC_LINK: 'cert', CSC_KEY_PASSWORD: 'pass' } }),
+    /Notarization requires APPLE_ID/,
+  );
+
+  // main() in-process + CLI smoke invocations.
+  assert.equal(preflightMain(['--platform', 'linux', '--channel', 'preview']).signingRequired, false);
+  const prevWinLink = process.env.WIN_CSC_LINK;
+  const prevWinPass = process.env.WIN_CSC_KEY_PASSWORD;
+  process.env.WIN_CSC_LINK = 'cert';
+  process.env.WIN_CSC_KEY_PASSWORD = 'pass';
+  try {
+    assert.equal(preflightMain(['--platform', 'windows', '--channel', 'stable']).signingRequired, true);
+  } finally {
+    if (prevWinLink === undefined) delete process.env.WIN_CSC_LINK; else process.env.WIN_CSC_LINK = prevWinLink;
+    if (prevWinPass === undefined) delete process.env.WIN_CSC_KEY_PASSWORD; else process.env.WIN_CSC_KEY_PASSWORD = prevWinPass;
+  }
+
+  const previewCli = spawnSync(process.execPath, [path.resolve('scripts/signing-preflight.mjs'), '--platform', 'linux', '--channel', 'preview'], { encoding: 'utf8', env: cliEnv });
+  assert.equal(previewCli.status, 0);
+  assert.match(previewCli.stdout, /no publisher-signing claim/);
+
+  const stableCli = spawnSync(process.execPath, [path.resolve('scripts/signing-preflight.mjs'), '--platform', 'windows', '--channel', 'stable'], {
+    encoding: 'utf8',
+    env: { ...cliEnv, WIN_CSC_LINK: 'cert', WIN_CSC_KEY_PASSWORD: 'pass' },
+  });
+  assert.equal(stableCli.status, 0);
+  assert.match(stableCli.stdout, /signing credentials configured/);
+
+  const errCli = spawnSync(process.execPath, [path.resolve('scripts/signing-preflight.mjs'), '--platform', 'solaris'], { encoding: 'utf8', env: cliEnv });
+  assert.equal(errCli.status, 1);
+  assert.match(errCli.stderr, /Signing platform/);
+});
+
+test('sign-macos-bundle covers execute, certificate sources, notary auth modes, accepted notarization, and keychain cleanup errors', async (t) => {
+  // execute() success (pipe + inherit null stdout/stderr), sensitive vs non-sensitive errors, signal kill, and spawn error.
+  assert.equal(signExecute(process.execPath, ['-e', 'console.log("ok")']).stdout.trim(), 'ok');
+  assert.deepEqual(signExecute(process.execPath, ['-e', ''], { stdio: 'inherit' }), { stdout: '', stderr: '' });
+  assert.throws(() => signExecute(process.execPath, ['-e', 'console.error("detail"); process.exit(3)']), /failed \(3\)\. detail/);
+  assert.throws(() => signExecute(process.execPath, ['-e', 'console.error("secret"); process.exit(3)'], { sensitive: true }), (err) => !err.message.includes('secret'));
+  assert.throws(() => signExecute(process.execPath, ['-e', 'process.kill(process.pid, "SIGTERM")']), /failed \(unknown\)/);
+  assert.throws(() => signExecute('/nonexistent-bloxwap-signer', []), /ENOENT/);
+
+  assert.throws(() => developerIdentity('0 valid identities found'), /exactly one valid Developer ID/);
+  assert.throws(() => assertAcceptedNotarization('not-json'), /did not return a JSON result/);
+  assert.equal(assertAcceptedNotarization('{"status":"Accepted","id":"sub-1"}'), 'sub-1');
+  assert.throws(() => assertAcceptedNotarization('{"status":"Accepted","id":123}'), /not accepted/);
+
+  // Validation guards on host, bundle, and packageArtifacts return shape.
+  await assert.rejects(signMacOSBundle(), /requires a native \.saver bundle/);
+  await assert.rejects(signMacOSBundle({ bundle: '/tmp/a.saver', host: 'linux' }), /requires macOS/);
+  await assert.rejects(signMacOSBundle({ bundle: '/tmp/a.app', host: 'darwin' }), /requires a native \.saver bundle/);
+  await assert.rejects(signMacOSBundle({
+    bundle: '/tmp/a.saver', channel: 'preview', host: 'darwin', env: {},
+    run: () => ({ stdout: '', stderr: '' }),
+    packageArtifacts: async () => ['/tmp/only.dmg'],
+  }), /exactly one DMG and one ZIP/);
+
+  // Preview without packageArtifacts returns empty files array.
+  const previewNoPkg = await signMacOSBundle({
+    bundle: '/tmp/a.saver', channel: 'preview', host: 'darwin', env: {},
+    run: () => ({ stdout: '', stderr: '' }),
+  });
+  assert.deepEqual(previewNoPkg.files, []);
+
+  // Helper runner for accepted stable signing & notarization.
+  const okRun = (calls) => (command, args, options = {}) => {
+    calls.push({ command, args, options });
+    if (command.endsWith('/security') && args[0] === 'list-keychains' && !args.includes('-s')) {
+      return { stdout: '    "/Users/example/Library/Keychains/login.keychain-db"\n', stderr: '' };
+    }
+    if (args[0] === 'find-identity') return { stdout: `  1) ${'A'.repeat(40)} "Developer ID Application: Bloxwap (ABCDEFGHIJ)"\n`, stderr: '' };
+    if (args[0] === 'notarytool' && args[1] === 'submit') return { stdout: '{"status":"Accepted","id":"ok-id"}', stderr: '' };
+    return { stdout: '', stderr: '' };
+  };
+
+  // Full stable success with DMG + ZIP, HTTPS certificate download, and APPLE_KEYCHAIN_PROFILE (+ APPLE_KEYCHAIN).
+  const prevFetch = globalThis.fetch;
+  t.after(() => { globalThis.fetch = prevFetch; });
+  globalThis.fetch = async (url) => ({ ok: true, url: String(url), arrayBuffer: async () => new TextEncoder().encode('cert-bytes').buffer });
+  const calls1 = [];
+  const full = await signMacOSBundle({
+    bundle: '/tmp/Bloxwap Bitcoin.saver', channel: 'stable', host: 'darwin',
+    env: { CSC_LINK: 'https://example.com/cert.p12', CSC_KEY_PASSWORD: 'pass', APPLE_KEYCHAIN_PROFILE: 'prof', APPLE_KEYCHAIN: '/tmp/custom.keychain' },
+    run: okRun(calls1),
+    packageArtifacts: async () => ['/tmp/bitcoin.dmg', '/tmp/bitcoin.zip'],
+  });
+  assert.equal(full.signed, true);
+  assert.equal(full.notarized, true);
+  assert.equal(full.submissions.length, 2);
+  assert.ok(calls1.some((c) => c.args[0] === 'stapler' && c.args[1] === 'staple'));
+
+  // HTTPS non-ok / downgraded URL rejection.
+  globalThis.fetch = async () => ({ ok: false, url: 'http://insecure/cert.p12', arrayBuffer: async () => new ArrayBuffer(0) });
+  await assert.rejects(signMacOSBundle({
+    bundle: '/tmp/Bloxwap Bitcoin.saver', channel: 'stable', host: 'darwin',
+    env: { CSC_LINK: 'https://example.com/cert.p12', CSC_KEY_PASSWORD: 'pass', APPLE_KEYCHAIN_PROFILE: 'prof' },
+    run: okRun([]),
+  }), /Could not download/);
+
+  // Certificate from file: URL, filesystem path, empty file, invalid base64, API key auth, and no packageArtifacts (ditto fallback).
+  const certDir = await mkdtemp(path.join(os.tmpdir(), 'bloxwap-cert-'));
+  t.after(() => rm(certDir, { recursive: true, force: true }));
+  const certFile = path.join(certDir, 'cert.p12');
+  const emptyFile = path.join(certDir, 'empty.p12');
+  await writeFile(certFile, 'pkcs12-data');
+  await writeFile(emptyFile, '');
+
+  const callsApi = [];
+  const noArchives = await signMacOSBundle({
+    bundle: '/tmp/Bloxwap Bitcoin.saver', channel: 'stable', host: 'darwin',
+    env: { CSC_LINK: pathToFileURL(certFile).href, CSC_KEY_PASSWORD: 'pass', APPLE_API_KEY: '/tmp/key.p8', APPLE_API_KEY_ID: 'KID', APPLE_API_ISSUER: 'ISS' },
+    run: okRun(callsApi),
+  });
+  assert.deepEqual(noArchives.files, []);
+  assert.ok(callsApi.some((c) => c.command.endsWith('/ditto')));
+
+  // Absolute path cert + APPLE_KEYCHAIN_PROFILE without APPLE_KEYCHAIN.
+  const callsPath = [];
+  await signMacOSBundle({
+    bundle: '/tmp/Bloxwap Bitcoin.saver', channel: 'stable', host: 'darwin',
+    env: { CSC_LINK: certFile, CSC_KEY_PASSWORD: 'pass', APPLE_KEYCHAIN_PROFILE: 'prof' },
+    run: okRun(callsPath),
+  });
+  assert.ok(callsPath.some((c) => c.args.includes('--keychain-profile') && !c.args.includes('/tmp/custom.keychain')));
+
+  // ~/ path cert (fails ENOENT before keychain creation, still exercises ~/ expansion branch).
+  await assert.rejects(signMacOSBundle({
+    bundle: '/tmp/Bloxwap Bitcoin.saver', channel: 'stable', host: 'darwin',
+    env: { CSC_LINK: '~/nonexistent-bloxwap-cert-xyz.p12', CSC_KEY_PASSWORD: 'pass', APPLE_KEYCHAIN_PROFILE: 'prof' },
+    run: okRun([]),
+  }));
+
+  // Empty certificate file and invalid base64.
+  await assert.rejects(signMacOSBundle({
+    bundle: '/tmp/Bloxwap Bitcoin.saver', channel: 'stable', host: 'darwin',
+    env: { CSC_LINK: emptyFile, CSC_KEY_PASSWORD: 'pass', APPLE_KEYCHAIN_PROFILE: 'prof' },
+    run: okRun([]),
+  }), /empty or exceeds/);
+  await assert.rejects(signMacOSBundle({
+    bundle: '/tmp/Bloxwap Bitcoin.saver', channel: 'stable', host: 'darwin',
+    env: { CSC_LINK: 'not!valid!base64', CSC_KEY_PASSWORD: 'pass', APPLE_KEYCHAIN_PROFILE: 'prof' },
+    run: okRun([]),
+  }), /must be a certificate path/);
+
+  // Keychain cleanup errors during finally.
+  await assert.rejects(signMacOSBundle({
+    bundle: '/tmp/Bloxwap Bitcoin.saver', channel: 'stable', host: 'darwin',
+    env: { CSC_LINK: certFile, CSC_KEY_PASSWORD: 'pass', APPLE_KEYCHAIN_PROFILE: 'prof' },
+    run: (command, args) => {
+      if (args[0] === 'delete-keychain' || (args[0] === 'list-keychains' && args.includes('-s'))) throw new Error('cleanup boom');
+      return okRun([])(command, args);
+    },
+  }), /Could not restore the temporary signing keychain state/);
+});
+
+test('verify-signing covers execute, edge validations, and CLI/main execution', async (t) => {
+  // execute() success (pipe + inherit null stdout/stderr), failure, signal kill, and spawn error.
+  assert.equal(verifyExecute(process.execPath, ['-e', 'console.log("ok")']).stdout.trim(), 'ok');
+  assert.deepEqual(verifyExecute(process.execPath, ['-e', ''], { stdio: 'inherit' }), { stdout: '', stderr: '' });
+  assert.throws(() => verifyExecute(process.execPath, ['-e', 'console.error("bad"); process.exit(4)']), /verification failed \(4\)\. bad/);
+  assert.throws(() => verifyExecute(process.execPath, ['-e', 'process.kill(process.pid, "SIGTERM")']), /verification failed \(unknown\)/);
+  assert.throws(() => verifyExecute('/nonexistent-bloxwap-verifier', []), /ENOENT/);
+
+  // Missing directory / invalid channel.
+  await assert.rejects(verifySigning(), /--directory must identify/);
+  await assert.rejects(verifySigning({ platform: 'linux', channel: 'beta', directory: '/tmp' }), /preview or stable/);
+
+  // Extra subdir + unrelated file ignored; unexpected installer name; arm64 windows rejected; empty installer rejected.
+  const dir = await fixture(t, 'windows', ['exe']);
+  await mkdir(path.join(dir, 'notes-dir'));
+  await writeFile(path.join(dir, 'README.txt'), 'ignored');
+  const previewWin = await verifySigning({ platform: 'windows', channel: 'preview', directory: dir });
+  assert.equal(previewWin.files.length, 1);
+
+  await writeFile(path.join(dir, 'unexpected.exe'), 'bad');
+  await assert.rejects(verifySigning({ platform: 'windows', channel: 'preview', directory: dir }), /Unexpected installer filename/);
+  await rm(path.join(dir, 'unexpected.exe'));
+
+  await writeFile(path.join(dir, `bloxwap-screensaver-bitcoin-${VERSION}-windows-arm64.exe`), 'arm');
+  await assert.rejects(verifySigning({ platform: 'windows', channel: 'preview', directory: dir }), /support x64 only/);
+  await rm(path.join(dir, `bloxwap-screensaver-bitcoin-${VERSION}-windows-arm64.exe`));
+
+  const exePath = path.join(dir, `bloxwap-screensaver-bitcoin-${VERSION}-windows-x64.exe`);
+  const exeBackup = await readFile(exePath);
+  await writeFile(exePath, '');
+  await assert.rejects(verifySigning({ platform: 'windows', channel: 'preview', directory: dir }), /Installer is empty/);
+  await writeFile(exePath, exeBackup);
+
+  // Stable Windows: empty win-unpacked, invalid JSON from PowerShell, file mutated mid-verification.
+  await mkdir(path.join(dir, 'win-unpacked'));
+  await assert.rejects(verifySigning({ platform: 'windows', channel: 'stable', directory: dir, host: 'win32', run: () => ({ stdout: '{}', stderr: '' }) }), /requires the unpacked application executable/);
+  await writeFile(path.join(dir, 'win-unpacked/app.exe'), 'exe');
+  await assert.rejects(verifySigning({ platform: 'windows', channel: 'stable', directory: dir, host: 'win32', run: () => ({ stdout: 'not-json', stderr: '' }) }), /did not return valid JSON/);
+  await assert.rejects(verifySigning({
+    platform: 'windows', channel: 'stable', directory: dir, host: 'win32',
+    run: (_cmd, _args, opts) => {
+      if (opts.env.SCREENSAVER_VERIFY_FILE === exePath) writeFileSync(exePath, 'mutated');
+      return { stdout: JSON.stringify({ status: 'Valid', hasSigner: true, hasTimestamp: true }), stderr: '' };
+    },
+  }), /Installer changed during verification/);
+  await writeFile(exePath, exeBackup);
+
+  // Mac preview missing ad-hoc signature and mismatched bundle name.
+  const macDir = await fixture(t, 'macos', ['dmg', 'zip']);
+  await assert.rejects(verifySigning({
+    platform: 'macos', channel: 'preview', directory: macDir, host: 'darwin',
+    run: (command, args) => {
+      const result = macRunner([], { channel: 'preview' })(command, args);
+      if (command === 'codesign' && args[0] === '--display') return { stdout: '', stderr: 'Signature=none' };
+      return result;
+    },
+  }), /must have an ad-hoc signature/);
+
+  await assert.rejects(verifySigning({
+    platform: 'macos', channel: 'preview', directory: macDir, host: 'darwin',
+    run: (command, args) => {
+      const destination = command === 'ditto' ? args[3] : command === 'hdiutil' && args[0] === 'attach' ? args[4] : null;
+      if (destination) mkdirSync(path.join(destination, 'Wrong Name.saver'));
+      return { stdout: '', stderr: '' };
+    },
+  }), /version\/name does not match/);
+
+  // verifySigningMain (stable & preview) and CLI invocation (preview success + error).
+  await verifySigningMain(
+    ['--platform', 'windows', '--channel', 'stable', '--directory', dir],
+    { host: 'win32', run: () => ({ stdout: JSON.stringify({ status: 'Valid', hasSigner: true, hasTimestamp: true }), stderr: '' }) },
+  );
+  const linuxDir = await fixture(t, 'linux', ['AppImage', 'deb']);
+  await verifySigningMain(['--platform', 'linux', '--channel', 'preview', '--directory', linuxDir]);
+  const cliOk = spawnSync(process.execPath, [path.resolve('scripts/verify-signing.mjs'), '--platform', 'linux', '--channel', 'preview', '--directory', linuxDir], { encoding: 'utf8', env: cliEnv });
+  assert.equal(cliOk.status, 0);
+  assert.match(cliOk.stdout, /no publisher-signing claim/);
+  const cliErr = spawnSync(process.execPath, [path.resolve('scripts/verify-signing.mjs'), '--platform', 'bad'], { encoding: 'utf8', env: cliEnv });
+  assert.equal(cliErr.status, 1);
 });

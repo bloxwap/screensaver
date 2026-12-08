@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { MAX_POINTS, STALE_MS, bookQuote, candlePoints, feedStatus, initialSnapshot, mergePoints, toPoint } from './model';
+import { HISTORY_MS, MAX_POINTS, STALE_MS, appendPoint, bookQuote, candlePoints, feedStatus, initialSnapshot, mergePoints, positive, toPoint } from './model';
 import { ASSETS, DEFAULT_ASSET, getAsset } from '../assets';
 
 const now = 1_800_000_000_000;
@@ -75,12 +75,96 @@ test('long sessions stay sorted, one point per second, and bounded to an hour', 
 test('an open socket alone never means live; stale server data and pre-reconnect quotes are marked stale', () => {
   const state = { ...initialSnapshot(), connection: 'connected' as const, connectedAt: now - 100 };
   assert.equal(feedStatus(state, now, true), 'connecting');
+  assert.equal(feedStatus({ ...state, connection: 'connecting' }, now, true), 'connecting');
+  assert.equal(feedStatus({ ...state, connection: 'reconnecting' }, now, true), 'reconnecting');
+  assert.equal(feedStatus({ ...state, connection: 'disconnected' }, now, true), 'reconnecting');
   state.quote = { price: 67_000, time: now, receivedAt: now };
   assert.equal(feedStatus(state, now, true), 'live');
   assert.equal(feedStatus(state, now + STALE_MS + 1, true), 'stale');
   assert.equal(feedStatus(state, now, false), 'offline');
   state.quote = { price: 67_000, time: now - STALE_MS - 1, receivedAt: now };
   assert.equal(feedStatus(state, now, true), 'stale');
+  state.quote = { price: 67_000, time: now, receivedAt: now - STALE_MS - 1 };
+  assert.equal(feedStatus({ ...state, connectedAt: now - STALE_MS - 10 }, now, true), 'stale');
   state.quote = { price: 67_000, time: now - 200, receivedAt: now - 200 };
   assert.equal(feedStatus(state, now, true), 'stale');
+});
+
+test('positive rejects non-numeric, blank, and non-positive values', () => {
+  assert.equal(positive(42.5), 42.5);
+  assert.equal(positive('12.34'), 12.34);
+  for (const bad of [null, undefined, {}, '', '   ', 'NaN', 0, -5, Number.POSITIVE_INFINITY]) {
+    assert.equal(positive(bad), null);
+  }
+  assert.equal(bookQuote({ ...book, time: 0 }, now, null), null);
+  assert.equal(bookQuote({ ...book, time: Number.NaN }, now, null), null);
+});
+
+test('mergePoints ignores invalid entries and keeps ascending arrays sorted without extra copying', () => {
+  const validA = toPoint(now - 2_000, 100, 'history');
+  const validB = toPoint(now - 1_000, 101, 'live');
+  const invalid = [
+    toPoint(now - HISTORY_MS - 10_000, 99, 'history'),
+    toPoint(now + 10_000, 99, 'live'),
+    { ...validA, time: Number.NaN },
+    { ...validA, close: -1 },
+  ];
+  assert.deepEqual(mergePoints([validA, ...invalid], [validB], now), [validA, validB]);
+  const dense = Array.from({ length: MAX_POINTS + 5 }, (_, i) => ({
+    time: Math.floor(now / 1_000) - 3_500 + i * 0.5,
+    open: 100, high: 100, low: 100, close: 100 + i, source: 'live' as const,
+  }));
+  const trimmed = mergePoints([], dense, now);
+  assert.equal(trimmed.length, MAX_POINTS);
+  assert.equal(trimmed[0].close, 105);
+});
+
+test('appendPoint updates/appends in O(1), handles out-of-order inserts, trims expiry, and bounds storage', () => {
+  const series: ReturnType<typeof toPoint>[] = [];
+  // Invalid inputs leave series unchanged.
+  appendPoint(series, toPoint(now - HISTORY_MS - 5_000, 100, 'live'), now);
+  appendPoint(series, toPoint(now + 10_000, 100, 'live'), now);
+  appendPoint(series, { ...toPoint(now, 100, 'live'), time: Number.NaN }, now);
+  appendPoint(series, { ...toPoint(now, 100, 'live'), close: 0 }, now);
+  assert.equal(series.length, 0);
+
+  // Append to empty and monotonically increasing tail.
+  appendPoint(series, toPoint(now - 10_000, 100, 'history'), now);
+  appendPoint(series, toPoint(now - 5_000, 102, 'history'), now);
+  assert.deepEqual(series.map((p) => p.close), [100, 102]);
+
+  // Same-second tail update: live overwrites history, history cannot overwrite live.
+  appendPoint(series, toPoint(now - 5_000, 103, 'live'), now);
+  assert.equal(series[1].close, 103);
+  appendPoint(series, toPoint(now - 5_000, 99, 'history'), now);
+  assert.equal(series[1].close, 103);
+
+  // Out-of-order insert in middle and front via binary search (covers both lo and hi halves).
+  appendPoint(series, toPoint(now - 7_000, 101, 'live'), now);
+  appendPoint(series, toPoint(now - 12_000, 98, 'live'), now);
+  assert.deepEqual(series.map((p) => p.close), [98, 100, 101, 103]);
+
+  // Out-of-order duplicate timestamp: history cannot overwrite live, live overwrites history.
+  appendPoint(series, toPoint(now - 7_000, 50, 'history'), now);
+  assert.equal(series[2].close, 101);
+  appendPoint(series, toPoint(now - 10_000, 100.5, 'live'), now);
+  assert.equal(series[1].close, 100.5);
+
+  // Expired head trimming removes multiple stale points when clock advances.
+  const later = now + HISTORY_MS - 6_000;
+  appendPoint(series, toPoint(later, 110, 'live'), later);
+  assert.deepEqual(series.map((p) => p.close), [103, 110]);
+
+  // Exceeding MAX_POINTS trims oldest entries from front.
+  const crowded = Array.from({ length: MAX_POINTS }, (_, i) => ({
+    time: Math.floor(now / 1_000) - MAX_POINTS + i,
+    open: 100, high: 100, low: 100, close: 100 + i, source: 'live' as const,
+  }));
+  // Keep all points inside HISTORY_MS by advancing now to match newest + keeping within 1H window for tail.
+  const boundNow = crowded[crowded.length - 1].time * 1_000 + 1_000;
+  // Make head non-expired so MAX_POINTS cap is the branch that triggers.
+  for (let i = 0; i < crowded.length; i++) crowded[i].time = Math.floor(boundNow / 1_000) - 3_500 + i * 0.5;
+  appendPoint(crowded, { time: Math.floor(boundNow / 1_000), open: 1, high: 1, low: 1, close: 999, source: 'live' }, boundNow);
+  assert.equal(crowded.length, MAX_POINTS);
+  assert.equal(crowded[crowded.length - 1].close, 999);
 });

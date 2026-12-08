@@ -1,15 +1,22 @@
 import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
 import { mkdtemp, mkdir, readFile, readdir, rm, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import { createRequire } from 'node:module';
 import { finished } from 'node:stream/promises';
-import { artifactNames, desktopConfig, desktopOptions, parseDesktopArgs, SUPPORTED_ARCHITECTURES } from './lib/desktop-config.cjs';
-import { stageDesktop } from './stage-desktop.mjs';
+import { pathToFileURL } from 'node:url';
+import { isMainModule, runMain } from './lib/cli.mjs';
+import { artifactNames, desktopConfig, desktopOptions, nativePlatform, parseDesktopArgs, SUPPORTED_ARCHITECTURES } from './lib/desktop-config.cjs';
+import { main as stageMain, stageDesktop } from './stage-desktop.mjs';
+import { buildDesktop } from './desktop-build.mjs';
+
+const cliEnv = Object.fromEntries(Object.entries(process.env).filter(([key]) => key !== 'NODE_V8_COVERAGE'));
 
 const require = createRequire(import.meta.url);
-const { verifyDesktopArchive } = require('./verify-desktop.cjs');
+const afterPack = require('./verify-desktop.cjs');
+const { verifyDesktopArchive } = afterPack;
 const asar = createRequire(require.resolve('app-builder-lib'))('@electron/asar');
 
 const catalog = JSON.parse(await readFile(new URL('../config/assets.json', import.meta.url), 'utf8'));
@@ -158,4 +165,179 @@ test('post-pack verification accepts Windows/POSIX archive listings and rejects 
   await rm(path.join(options.stageDirectory, 'dist/assets/index.js'));
   await createFinishedArchive(options.stageDirectory, archive);
   assert.throws(() => verifyDesktopArchive(archive, options), /references a missing file/);
+
+  // Missing renderer JS without broken HTML reference.
+  await writeFile(path.join(options.stageDirectory, 'dist/index.html'), '<!doctype html><title>Empty</title>');
+  await createFinishedArchive(options.stageDirectory, archive);
+  assert.throws(() => verifyDesktopArchive(archive, options), /no renderer JavaScript/);
+
+  // Restore valid renderer and verify remaining guards: missing required file, forbidden files, metadata mismatch, dependencies.
+  await writeFile(path.join(options.stageDirectory, 'dist/index.html'), '<!doctype html><script src="./assets/index.js"></script>');
+  await writeFile(path.join(options.stageDirectory, 'dist/assets/index.js'), 'fixture');
+  await rm(path.join(options.stageDirectory, 'dist/trayTemplate.png'));
+  await createFinishedArchive(options.stageDirectory, archive);
+  assert.throws(() => verifyDesktopArchive(archive, options), /missing dist\/trayTemplate\.png/);
+
+  await writeFile(path.join(options.stageDirectory, 'dist/trayTemplate.png'), 'fixture');
+  await writeFile(path.join(options.stageDirectory, 'desktop/extra.test.cjs'), 'bad');
+  await createFinishedArchive(options.stageDirectory, archive);
+  assert.throws(() => verifyDesktopArchive(archive, options), /documentation, tests, or unbundled dependencies/);
+  await rm(path.join(options.stageDirectory, 'desktop/extra.test.cjs'));
+
+  const pkgPath = path.join(options.stageDirectory, 'package.json');
+  const originalPkg = JSON.parse(await readFile(pkgPath, 'utf8'));
+  await writeFile(pkgPath, JSON.stringify({ ...originalPkg, version: '9.9.9' }));
+  await createFinishedArchive(options.stageDirectory, archive);
+  assert.throws(() => verifyDesktopArchive(archive, options), /identity\/version does not match/);
+
+  await writeFile(pkgPath, JSON.stringify({ ...originalPkg, dependencies: { foo: '1.0.0' } }));
+  await createFinishedArchive(options.stageDirectory, archive);
+  assert.throws(() => verifyDesktopArchive(archive, options), /must not include workspace or package dependencies/);
+
+  // Restore valid archive and exercise afterPack hook for Linux and Darwin layouts + ID mismatch.
+  await writeFile(pkgPath, JSON.stringify(originalPkg));
+  const validOptions = desktopOptions({ asset: 'ETH', platform: 'linux', arch: 'x64' });
+  const realPkg = JSON.parse(await readFile(path.resolve('package.json'), 'utf8'));
+  await writeFile(pkgPath, JSON.stringify({ ...originalPkg, version: realPkg.version }));
+  const linuxOut = path.join(projectRoot, 'out-linux');
+  await mkdir(path.join(linuxOut, 'resources'), { recursive: true });
+  await createFinishedArchive(options.stageDirectory, path.join(linuxOut, 'resources/app.asar'));
+  await afterPack({
+    electronPlatformName: 'linux',
+    appOutDir: linuxOut,
+    packager: { config: { extraMetadata: { screensaverAsset: 'ETH' } }, appInfo: { id: validOptions.appId, productFilename: 'Bloxwap Ethereum Screensaver' } },
+  });
+  const darwinOut = path.join(projectRoot, 'out-darwin');
+  await mkdir(path.join(darwinOut, 'Bloxwap Ethereum Screensaver.app/Contents/Resources'), { recursive: true });
+  await createFinishedArchive(options.stageDirectory, path.join(darwinOut, 'Bloxwap Ethereum Screensaver.app/Contents/Resources/app.asar'));
+  await afterPack({
+    electronPlatformName: 'darwin',
+    appOutDir: darwinOut,
+    packager: { config: { extraMetadata: { screensaverAsset: 'ETH' } }, appInfo: { id: validOptions.appId, productFilename: 'Bloxwap Ethereum Screensaver' } },
+  });
+  await assert.rejects(afterPack({
+    electronPlatformName: 'linux',
+    appOutDir: linuxOut,
+    packager: { config: { extraMetadata: { screensaverAsset: 'ETH' } }, appInfo: { id: 'com.wrong.id', productFilename: 'Wrong' } },
+  }), /application ID differs/);
+});
+
+test('desktop-config defaults, platform mapping, version validation, and stage-desktop CLI', async (t) => {
+  assert.equal(nativePlatform('darwin'), 'macos');
+  assert.equal(nativePlatform('win32'), 'windows');
+  assert.equal(nativePlatform('linux'), 'linux');
+  assert.throws(() => nativePlatform('freebsd'), /Unsupported desktop build host/);
+
+  // Defaults from process/environment and asset object form.
+  const defaults = desktopOptions();
+  assert.equal(defaults.asset.symbol, 'BTC');
+  const fromObject = desktopOptions({ asset: { symbol: 'SOL' }, platform: 'linux', arch: 'x64' });
+  assert.equal(fromObject.asset.symbol, 'SOL');
+  const fromEnv = desktopOptions({}, { SCREENSAVER_ASSET: 'ETH', SCREENSAVER_PLATFORM: 'linux', SCREENSAVER_ARCH: 'x64', SCREENSAVER_RELEASE_CHANNEL: 'stable' });
+  assert.equal(fromEnv.asset.symbol, 'ETH');
+  assert.equal(fromEnv.channel, 'stable');
+  assert.equal(desktopConfig({ asset: 'ETH', platform: 'linux', arch: 'x64' }).appId, 'com.bloxwap.screensaver.ethereum');
+  assert.throws(() => desktopOptions({ asset: 'BTC', platform: 'linux', arch: 'x64', channel: 'nightly' }), /Unsupported desktop release channel/);
+
+  // Invalid package version and unpinned Electron version validation.
+  const badRoot = await fixture(t);
+  await writeFile(path.join(badRoot, 'package.json'), JSON.stringify({ version: 'not-semver', devDependencies: { electron: '45.0.0' } }));
+  assert.throws(() => desktopOptions({ projectRoot: badRoot, platform: 'linux', arch: 'x64' }), /valid release version/);
+  await writeFile(path.join(badRoot, 'package.json'), JSON.stringify({ version: '1.2.3', devDependencies: { electron: '^45.0.0' } }));
+  assert.throws(() => desktopOptions({ projectRoot: badRoot, platform: 'linux', arch: 'x64' }), /Pin the Electron devDependency/);
+
+  // stage-desktop main() success and CLI failure exit path.
+  const goodRoot = await fixture(t);
+  const staged = await stageMain(['--asset', 'BTC', '--platform', 'linux', '--arch', 'x64'], { projectRoot: goodRoot });
+  assert.equal(staged.asset.symbol, 'BTC');
+  const cliFail = spawnSync(process.execPath, [path.resolve('scripts/stage-desktop.mjs'), '--platform', 'macos'], { encoding: 'utf8', env: cliEnv });
+  assert.equal(cliFail.status, 1);
+  assert.match(cliFail.stderr, /native \.saver bundle/);
+
+  // cli.mjs runMain / isMainModule coverage (matching, non-matching, missing entry, Error & non-Error rejections).
+  const fakeEntry = path.resolve('scripts/stage-desktop.mjs');
+  const fakeUrl = pathToFileURL(fakeEntry).href;
+  assert.equal(isMainModule(fakeUrl, undefined), false);
+  assert.equal(isMainModule(fakeUrl, path.resolve('scripts/other.mjs')), false);
+  assert.equal(isMainModule(fakeUrl, fakeEntry), true);
+  assert.equal(await runMain(fakeUrl, () => { throw new Error('must not run'); }, path.resolve('scripts/other.mjs')), false);
+  let ran = false;
+  assert.equal(await runMain(fakeUrl, async () => { ran = true; }, fakeEntry), true);
+  assert.equal(ran, true);
+  const prevExitCode = process.exitCode;
+  assert.equal(await runMain(fakeUrl, async () => { throw new Error('cli error'); }, fakeEntry), true);
+  assert.equal(process.exitCode, 1);
+  process.exitCode = 0;
+  assert.equal(await runMain(fakeUrl, async () => { throw 'plain string failure'; }, fakeEntry), true);
+  assert.equal(process.exitCode, 1);
+  process.exitCode = prevExitCode ?? 0;
+});
+
+test('desktop-build orchestrates help, dry-run, renderer builds, macOS native builds, and Electron packaging', async (t) => {
+  const savedEnv = { ...process.env };
+  t.after(() => {
+    for (const key of Object.keys(process.env)) if (!(key in savedEnv)) delete process.env[key];
+    Object.assign(process.env, savedEnv);
+  });
+
+  await buildDesktop(['--help']);
+  await buildDesktop(['--asset', 'BTC', '--platform', 'linux', '--arch', 'x64', '--dry-run']);
+  await buildDesktop(['--asset', 'BTC', '--platform', 'macos', '--arch', 'arm64', '--dry-run']);
+
+  await assert.rejects(buildDesktop(['--asset', 'BTC', '--platform', 'linux', '--arch', 'x64'], { hostPlatform: 'macos' }), /native linux runner/);
+
+  // Renderer build error paths: spawn error, non-zero exit, npm_execpath vs npm/npm.cmd.
+  delete process.env.npm_execpath;
+  await assert.rejects(
+    buildDesktop(['--asset', 'BTC', '--platform', 'macos', '--arch', 'arm64'], { hostPlatform: 'macos', processPlatform: 'win32', run: () => ({ error: new Error('spawn fail') }) }),
+    /spawn fail/,
+  );
+  await assert.rejects(
+    buildDesktop(['--asset', 'BTC', '--platform', 'macos', '--arch', 'arm64'], { hostPlatform: 'macos', processPlatform: 'darwin', run: () => ({ status: 2 }) }),
+    /exit code 2/,
+  );
+  await assert.rejects(
+    buildDesktop(['--asset', 'BTC', '--platform', 'macos', '--arch', 'arm64'], { hostPlatform: 'macos', processPlatform: 'darwin', run: () => ({ status: null }) }),
+    /exit code unknown/,
+  );
+
+  // macOS path with npm_execpath set and buildMac injected.
+  process.env.npm_execpath = '/fake/npm-cli.js';
+  process.env.CSC_LINK = 'secret-removed-in-preview';
+  let macCalled = false;
+  await buildDesktop(['--asset', 'BTC', '--platform', 'macos', '--arch', 'arm64', '--dir'], {
+    hostPlatform: 'macos',
+    run: () => ({ status: 0 }),
+    buildMac: async (opts) => { macCalled = opts.dir === true; },
+  });
+  assert.equal(macCalled, true);
+
+  // Linux/Windows Electron packaging path with --skip-build and injected stage + packager.
+  let staged = false;
+  let packed = false;
+  await buildDesktop(['--asset', 'SOL', '--platform', 'linux', '--arch', 'x64', '--skip-build'], {
+    hostPlatform: 'linux',
+    stage: async () => { staged = true; },
+    packager: {
+      Arch: { x64: 'x64' },
+      Platform: { LINUX: { createTarget: (target, arch) => ({ target, arch }) }, WINDOWS: { createTarget: () => ({}) } },
+      build: async ({ targets }) => { packed = targets.target === null && targets.arch === 'x64'; },
+    },
+  });
+  assert.equal(staged, true);
+  assert.equal(packed, true);
+  await buildDesktop(['--asset', 'SOL', '--platform', 'linux', '--arch', 'x64', '--skip-build', '--dir'], {
+    hostPlatform: 'linux',
+    stage: async () => {},
+    packager: {
+      Arch: { x64: 'x64' },
+      Platform: { LINUX: { createTarget: (target, arch) => ({ target, arch }) }, WINDOWS: { createTarget: () => ({}) } },
+      build: async ({ targets }) => { assert.equal(targets.target, 'dir'); },
+    },
+  });
+
+  // CLI entrypoint error path.
+  const cliErr = spawnSync(process.execPath, [path.resolve('scripts/desktop-build.mjs'), '--unknown'], { encoding: 'utf8', env: cliEnv });
+  assert.equal(cliErr.status, 1);
+  assert.match(cliErr.stderr, /Unknown desktop build option/);
 });

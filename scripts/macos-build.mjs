@@ -2,13 +2,15 @@ import { spawnSync } from 'node:child_process';
 import { chmod, cp, mkdir, readFile, readdir, rm, stat, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
-import { pathToFileURL } from 'node:url';
+import { buildDesktop } from './desktop-build.mjs';
+import { runMain } from './lib/cli.mjs';
 import { artifactNames, desktopOptions, parseDesktopArgs } from './lib/desktop-config.cjs';
+import { signMacOSBundle } from './sign-macos-bundle.mjs';
 
 const MINIMUM_SYSTEM_VERSION = '13.0';
 const SWIFT_ARCHITECTURES = { arm64: 'arm64', x64: 'x86_64' };
 
-function execute(command, args, options = {}) {
+export function execute(command, args, options = {}) {
   const result = spawnSync(command, args, { encoding: 'utf8', maxBuffer: 8 * 1024 * 1024, ...options });
   if (result.error || result.status !== 0) {
     throw new Error(`${command} failed (${result.status ?? result.error?.code ?? 'unknown'}): ${String(result.stderr || result.stdout || '').trim()}`);
@@ -18,17 +20,18 @@ function execute(command, args, options = {}) {
 
 export async function verifyDiskImage(image, { run = execute, pause = delay, report = console.warn } = {}) {
   const waits = [1000, 2000, 4000];
-  for (let attempt = 0; ; attempt++) {
+  for (let attempt = 0; attempt < waits.length; attempt++) {
     try {
       return run('hdiutil', ['verify', image]);
     } catch (error) {
       // DiskImages may briefly retain the newly created image on CI runners.
       // Corrupt images and other errors must fail immediately, without retries.
-      if (!String(error.message).includes('Resource temporarily unavailable') || attempt === waits.length) throw error;
+      if (!String(error.message).includes('Resource temporarily unavailable')) throw error;
       report(`Disk image verification attempt ${attempt + 1}/${waits.length + 1} will retry in ${waits[attempt]}ms: ${error.message}`);
       await pause(waits[attempt]);
     }
   }
+  return run('hdiutil', ['verify', image]);
 }
 
 export function macOSBuildPlan(input = {}) {
@@ -138,14 +141,14 @@ export async function verifyMacOSBundle(plan, run = execute) {
 }
 
 /** Renderer build is shared with the other platforms and runs in desktop-build.mjs. */
-export async function buildMacOS(input = {}) {
-  if (process.platform !== 'darwin') throw new Error('Native .saver bundles require a macOS build host with Xcode command-line tools.');
+export async function buildMacOS(input = {}, { run = execute, host = process.platform, sign = signMacOSBundle, verifyDisk = verifyDiskImage } = {}) {
+  if (host !== 'darwin') throw new Error('Native .saver bundles require a macOS build host with Xcode command-line tools.');
   const plan = macOSBuildPlan(input);
   const renderer = path.join(plan.projectRoot, 'dist');
   if (!(await stat(path.join(renderer, 'index.html')).catch(() => null))?.isFile()) throw new Error('Missing dist/index.html. Run npm run build or omit --skip-build.');
   const sources = (await readdir(plan.sourceDirectory)).filter((file) => file.endsWith('.swift')).sort().map((file) => path.join(plan.sourceDirectory, file));
   if (sources.length === 0) throw new Error('No native screen saver Swift sources found.');
-  const sdk = execute('xcrun', ['--show-sdk-path']);
+  const sdk = run('xcrun', ['--show-sdk-path']);
   // Each asset/architecture owns this output; remove old Electron bundles and
   // prior-version archives so a native release cannot accidentally include them.
   await rm(plan.outputDirectory, { recursive: true, force: true });
@@ -157,36 +160,30 @@ export async function buildMacOS(input = {}) {
   await writeFile(path.join(plan.resources, 'edition.json'), `${JSON.stringify({ symbol: plan.asset.symbol, name: plan.asset.name, slug: plan.asset.slug }, null, 2)}\n`);
   await writeFile(path.join(plan.bundle, 'Contents/Info.plist'), metadataPlist(bundleMetadata(plan)));
   await writeFile(path.join(plan.bundle, 'Contents/PkgInfo'), 'BNDL????');
-  execute('xcrun', swiftArguments(plan, sdk, sources), { cwd: plan.projectRoot, stdio: 'inherit' });
+  run('xcrun', swiftArguments(plan, sdk, sources), { cwd: plan.projectRoot, stdio: 'inherit' });
   await chmod(plan.binary, 0o755);
-  const verified = await verifyMacOSBundle(plan);
+  const verified = await verifyMacOSBundle(plan, run);
   const packageArtifacts = input.dir ? undefined : async () => {
     const archiveDirectory = path.join(plan.workDirectory, 'archive');
     await mkdir(archiveDirectory, { recursive: true });
     await cp(plan.bundle, path.join(archiveDirectory, path.basename(plan.bundle)), { recursive: true });
     const [dmg, zip] = artifactNames(plan).map((filename) => path.join(plan.outputDirectory, filename));
-    execute('ditto', ['-c', '-k', '--sequesterRsrc', '--keepParent', plan.bundle, zip]);
-    execute('hdiutil', ['create', '-volname', plan.productName, '-srcfolder', archiveDirectory, '-format', 'UDZO', '-ov', dmg]);
-    await verifyDiskImage(dmg);
-    execute('unzip', ['-tq', zip]);
+    run('ditto', ['-c', '-k', '--sequesterRsrc', '--keepParent', plan.bundle, zip]);
+    run('hdiutil', ['create', '-volname', plan.productName, '-srcfolder', archiveDirectory, '-format', 'UDZO', '-ov', dmg]);
+    await verifyDisk(dmg, { run });
+    run('unzip', ['-tq', zip]);
     return [dmg, zip];
   };
-  const { signMacOSBundle } = await import('./sign-macos-bundle.mjs');
-  const signing = await signMacOSBundle({ bundle: plan.bundle, channel: plan.channel, packageArtifacts });
+  const signing = await sign({ bundle: plan.bundle, channel: plan.channel, packageArtifacts });
   await writeFile(path.join(plan.outputDirectory, 'native-build.json'), `${JSON.stringify({ ...verified, channel: plan.channel, signed: signing.signed, notarized: signing.notarized }, null, 2)}\n`);
   console.log(`Built native ${plan.productName} for macos/${plan.arch}: ${plan.bundle}`);
   return { ...verified, files: signing.files ?? [], signed: signing.signed, notarized: signing.notarized };
 }
 
-if (process.argv[1] && import.meta.url === pathToFileURL(path.resolve(process.argv[1])).href) {
-  try {
-    const args = process.argv.slice(2);
-    const input = parseDesktopArgs(args);
-    if (input.platform && input.platform !== 'macos') throw new Error('macos-build.mjs only builds native Mac screen savers.');
-    const { buildDesktop } = await import('./desktop-build.mjs');
-    await buildDesktop(input.platform ? args : [...args, '--platform', 'macos']);
-  } catch (error) {
-    console.error(error instanceof Error ? error.message : error);
-    process.exitCode = 1;
-  }
+export async function main(args = process.argv.slice(2), build = buildDesktop) {
+  const input = parseDesktopArgs(args);
+  if (input.platform && input.platform !== 'macos') throw new Error('macos-build.mjs only builds native Mac screen savers.');
+  await build(input.platform ? args : [...args, '--platform', 'macos']);
 }
+
+void runMain(import.meta.url, main);

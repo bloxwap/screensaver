@@ -53,8 +53,8 @@ button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible
 .qr-copy { display: flex; flex-direction: column; align-items: center; gap: 5px; width: 100%; min-width: 0; padding: 0 4px 4px; text-align: center; }
 .qr-copy strong { font-size: 14px; font-weight: 600; line-height: 20px; }
 .qr-copy > span { color: var(--muted-foreground); font-size: 12px; line-height: 17px; }
-.display-controls { position: absolute; z-index: 4; bottom: max(16px, env(safe-area-inset-bottom)); left: 50%; transform: translateX(-50%); display: flex; align-items: center; padding: 4px; gap: 2px; border: 1px solid var(--border); border-radius: 999px; background: color-mix(in srgb, var(--card) 88%, transparent); backdrop-filter: blur(16px); opacity: 0; transition: opacity 250ms; pointer-events: none; white-space: nowrap; }
-.controls-visible .display-controls, .display-controls:focus-within { opacity: 1; pointer-events: auto; }
+.display-controls { position: absolute; z-index: 4; bottom: max(16px, env(safe-area-inset-bottom)); left: 50%; transform: translateX(-50%); display: flex; align-items: center; padding: 4px; gap: 2px; border: 1px solid var(--border); border-radius: 999px; background: color-mix(in srgb, var(--card) 88%, transparent); opacity: 0; transition: opacity 250ms; pointer-events: none; white-space: nowrap; }
+.controls-visible .display-controls, .display-controls:focus-within { opacity: 1; pointer-events: auto; backdrop-filter: blur(16px); }
 .display-controls button { display: flex; align-items: center; justify-content: center; gap: 7px; min-width: 36px; min-height: 36px; padding: 0 12px; font-size: 12px; color: var(--muted-foreground); border-radius: 999px; }
 .display-controls button:hover { background: var(--secondary); color: var(--foreground); }
 .display-controls button[aria-pressed=true] { background: var(--secondary); color: var(--foreground); }
