@@ -28,5 +28,7 @@ createRoot(document.getElementById('root')!).render(<App />);
 
 // Electron loads packaged assets from file://; the installed desktop app has no service worker.
 if (!window.nativeScreensaver && (location.protocol === 'https:' || location.hostname === 'localhost' || location.hostname === '127.0.0.1')) {
-  void import('virtual:pwa-register').then(({ registerSW }) => registerSW({ immediate: true }));
+  const register = () => void import('virtual:pwa-register').then(({ registerSW }) => registerSW({ immediate: true }));
+  if (document.readyState === 'complete') register();
+  else window.addEventListener('load', register, { once: true });
 }

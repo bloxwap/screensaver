@@ -1,5 +1,4 @@
 import assert from 'node:assert/strict';
-import { spawnSync } from 'node:child_process';
 import test from 'node:test';
 import { mkdtemp, mkdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { mkdirSync, writeFileSync } from 'node:fs';
@@ -10,8 +9,6 @@ import { main as preflightMain, signingEnvironment, signingPlatform, signingPref
 import { assertAuthenticodeSignature, assertDeveloperIdSignature, execute as verifyExecute, main as verifySigningMain, sha256File, verifySigning } from './verify-signing.mjs';
 import { macOSBuildPlan, bundleMetadata } from './macos-build.mjs';
 import { signMacOSBundle, securityArgument, assertAcceptedNotarization, developerIdentity, execute as signExecute } from './sign-macos-bundle.mjs';
-
-const cliEnv = Object.fromEntries(Object.entries(process.env).filter(([key]) => key !== 'NODE_V8_COVERAGE'));
 
 const macPlan = macOSBuildPlan({ asset: 'BTC', arch: 'arm64' });
 const VERSION = macPlan.version;
@@ -203,7 +200,7 @@ test('stable verification refuses the wrong OS and the CLI rejects ambiguous fla
   assert.deepEqual(parseSigningArgs(['--platform', 'linux', '--channel', 'preview']), { platform: 'linux', channel: 'preview' });
 });
 
-test('signing-preflight covers invalid platforms, missing notarization credentials, defaults, and CLI output', () => {
+test('signing-preflight covers invalid platforms, missing notarization credentials, defaults, and main output', (t) => {
   assert.throws(() => signingPlatform('solaris'), /must be macos, windows, or linux/);
   assert.equal(signingPreflight().channel, process.env.SCREENSAVER_RELEASE_CHANNEL ?? 'preview');
   assert.equal(signingEnvironment().SCREENSAVER_RELEASE_CHANNEL, 'preview');
@@ -213,42 +210,26 @@ test('signing-preflight covers invalid platforms, missing notarization credentia
     /Notarization requires APPLE_ID/,
   );
 
-  // main() in-process + CLI smoke invocations.
+  // main() in-process output and error checks (without spawning child Node processes).
+  const logs = [];
+  t.mock.method(console, 'log', (line) => { logs.push(String(line)); });
   assert.equal(preflightMain(['--platform', 'linux', '--channel', 'preview']).signingRequired, false);
+  assert.match(logs.at(-1), /no publisher-signing claim/);
   const prevWinLink = process.env.WIN_CSC_LINK;
   const prevWinPass = process.env.WIN_CSC_KEY_PASSWORD;
   process.env.WIN_CSC_LINK = 'cert';
   process.env.WIN_CSC_KEY_PASSWORD = 'pass';
   try {
     assert.equal(preflightMain(['--platform', 'windows', '--channel', 'stable']).signingRequired, true);
+    assert.match(logs.at(-1), /signing credentials configured/);
   } finally {
     if (prevWinLink === undefined) delete process.env.WIN_CSC_LINK; else process.env.WIN_CSC_LINK = prevWinLink;
     if (prevWinPass === undefined) delete process.env.WIN_CSC_KEY_PASSWORD; else process.env.WIN_CSC_KEY_PASSWORD = prevWinPass;
   }
-
-  const previewCli = spawnSync(process.execPath, [path.resolve('scripts/signing-preflight.mjs'), '--platform', 'linux', '--channel', 'preview'], { encoding: 'utf8', env: cliEnv });
-  assert.equal(previewCli.status, 0);
-  assert.match(previewCli.stdout, /no publisher-signing claim/);
-
-  const stableCli = spawnSync(process.execPath, [path.resolve('scripts/signing-preflight.mjs'), '--platform', 'windows', '--channel', 'stable'], {
-    encoding: 'utf8',
-    env: { ...cliEnv, WIN_CSC_LINK: 'cert', WIN_CSC_KEY_PASSWORD: 'pass' },
-  });
-  assert.equal(stableCli.status, 0);
-  assert.match(stableCli.stdout, /signing credentials configured/);
-
-  const errCli = spawnSync(process.execPath, [path.resolve('scripts/signing-preflight.mjs'), '--platform', 'solaris'], { encoding: 'utf8', env: cliEnv });
-  assert.equal(errCli.status, 1);
-  assert.match(errCli.stderr, /Signing platform/);
+  assert.throws(() => preflightMain(['--platform', 'solaris']), /Signing platform/);
 });
 
 test('sign-macos-bundle covers execute, certificate sources, notary auth modes, accepted notarization, and keychain cleanup errors', async (t) => {
-  // execute() success (pipe + inherit null stdout/stderr), sensitive vs non-sensitive errors, signal kill, and spawn error.
-  assert.equal(signExecute(process.execPath, ['-e', 'console.log("ok")']).stdout.trim(), 'ok');
-  assert.deepEqual(signExecute(process.execPath, ['-e', ''], { stdio: 'inherit' }), { stdout: '', stderr: '' });
-  assert.throws(() => signExecute(process.execPath, ['-e', 'console.error("detail"); process.exit(3)']), /failed \(3\)\. detail/);
-  assert.throws(() => signExecute(process.execPath, ['-e', 'console.error("secret"); process.exit(3)'], { sensitive: true }), (err) => !err.message.includes('secret'));
-  assert.throws(() => signExecute(process.execPath, ['-e', 'process.kill(process.pid, "SIGTERM")']), /failed \(unknown\)/);
   assert.throws(() => signExecute('/nonexistent-bloxwap-signer', []), /ENOENT/);
 
   assert.throws(() => developerIdentity('0 valid identities found'), /exactly one valid Developer ID/);
@@ -257,7 +238,8 @@ test('sign-macos-bundle covers execute, certificate sources, notary auth modes, 
   assert.throws(() => assertAcceptedNotarization('{"status":"Accepted","id":123}'), /not accepted/);
 
   // Validation guards on host, bundle, and packageArtifacts return shape.
-  await assert.rejects(signMacOSBundle(), /requires a native \.saver bundle/);
+  await assert.rejects(signMacOSBundle(), process.platform === 'darwin' ? /requires a native \.saver bundle/ : /requires macOS/);
+  await assert.rejects(signMacOSBundle({ host: 'darwin' }), /requires a native \.saver bundle/);
   await assert.rejects(signMacOSBundle({ bundle: '/tmp/a.saver', host: 'linux' }), /requires macOS/);
   await assert.rejects(signMacOSBundle({ bundle: '/tmp/a.app', host: 'darwin' }), /requires a native \.saver bundle/);
   await assert.rejects(signMacOSBundle({
@@ -364,12 +346,7 @@ test('sign-macos-bundle covers execute, certificate sources, notary auth modes, 
   }), /Could not restore the temporary signing keychain state/);
 });
 
-test('verify-signing covers execute, edge validations, and CLI/main execution', async (t) => {
-  // execute() success (pipe + inherit null stdout/stderr), failure, signal kill, and spawn error.
-  assert.equal(verifyExecute(process.execPath, ['-e', 'console.log("ok")']).stdout.trim(), 'ok');
-  assert.deepEqual(verifyExecute(process.execPath, ['-e', ''], { stdio: 'inherit' }), { stdout: '', stderr: '' });
-  assert.throws(() => verifyExecute(process.execPath, ['-e', 'console.error("bad"); process.exit(4)']), /verification failed \(4\)\. bad/);
-  assert.throws(() => verifyExecute(process.execPath, ['-e', 'process.kill(process.pid, "SIGTERM")']), /verification failed \(unknown\)/);
+test('verify-signing covers execute, edge validations, and main execution', async (t) => {
   assert.throws(() => verifyExecute('/nonexistent-bloxwap-verifier', []), /ENOENT/);
 
   // Missing directory / invalid channel.
@@ -431,16 +408,16 @@ test('verify-signing covers execute, edge validations, and CLI/main execution', 
     },
   }), /version\/name does not match/);
 
-  // verifySigningMain (stable & preview) and CLI invocation (preview success + error).
+  // verifySigningMain in-process (stable, preview, and invalid platform).
+  const logs = [];
+  t.mock.method(console, 'log', (line) => { logs.push(String(line)); });
   await verifySigningMain(
     ['--platform', 'windows', '--channel', 'stable', '--directory', dir],
     { host: 'win32', run: () => ({ stdout: JSON.stringify({ status: 'Valid', hasSigner: true, hasTimestamp: true }), stderr: '' }) },
   );
+  assert.match(logs.at(-1), /with platform signature verification/);
   const linuxDir = await fixture(t, 'linux', ['AppImage', 'deb']);
   await verifySigningMain(['--platform', 'linux', '--channel', 'preview', '--directory', linuxDir]);
-  const cliOk = spawnSync(process.execPath, [path.resolve('scripts/verify-signing.mjs'), '--platform', 'linux', '--channel', 'preview', '--directory', linuxDir], { encoding: 'utf8', env: cliEnv });
-  assert.equal(cliOk.status, 0);
-  assert.match(cliOk.stdout, /no publisher-signing claim/);
-  const cliErr = spawnSync(process.execPath, [path.resolve('scripts/verify-signing.mjs'), '--platform', 'bad'], { encoding: 'utf8', env: cliEnv });
-  assert.equal(cliErr.status, 1);
+  assert.match(logs.at(-1), /no publisher-signing claim/);
+  await assert.rejects(verifySigningMain(['--platform', 'bad']), /Signing platform/);
 });

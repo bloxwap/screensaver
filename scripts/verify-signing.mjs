@@ -138,14 +138,16 @@ export async function verifySigning({ platform = process.platform, channel = pro
     for (const executable of executables) await verifyWindowsFile(path.join(unpacked, executable.name), run);
   }
 
-  const verified = [];
-  for (const file of files) {
+  const results = await Promise.allSettled(files.map(async (file) => {
     const sha256 = await sha256File(file.file);
     if (platform === 'macos') await verifyMacArtifact(file.file, file.format, file, channel, run);
     if (channel === 'stable' && platform === 'windows') await verifyWindowsFile(file.file, run);
     if (sha256 !== await sha256File(file.file)) throw new Error(`Installer changed during verification: ${file.filename}`);
-    verified.push({ filename: file.filename, sha256, kind: platform === 'macos' ? 'screensaver' : 'application', signed: channel === 'stable' && platform !== 'linux', ...(platform === 'macos' ? { notarized: channel === 'stable', verification: 'embedded-screensaver', stapled: channel === 'stable' && file.format === 'dmg' } : {}), ...(platform === 'windows' ? { timestamped: channel === 'stable' } : {}) });
-  }
+    return { filename: file.filename, sha256, kind: platform === 'macos' ? 'screensaver' : 'application', signed: channel === 'stable' && platform !== 'linux', ...(platform === 'macos' ? { notarized: channel === 'stable', verification: 'embedded-screensaver', stapled: channel === 'stable' && file.format === 'dmg' } : {}), ...(platform === 'windows' ? { timestamped: channel === 'stable' } : {}) };
+  }));
+  const rejected = results.find((result) => result.status === 'rejected');
+  if (rejected) throw rejected.reason;
+  const verified = results.map((result) => result.value);
   const report = { schemaVersion: 1, platform, channel, arch: files[0].arch, asset: { bitcoin: 'BTC', solana: 'SOL', ethereum: 'ETH', hyperliquid: 'HYPE' }[files[0].slug], version: files[0].version, verifiedAt: new Date().toISOString(), files: verified };
   await writeFile(reportPath, `${JSON.stringify(report, null, 2)}\n`);
   return report;

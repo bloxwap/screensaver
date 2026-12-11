@@ -1,4 +1,7 @@
+'use client';
+
 import Link from 'next/link';
+import { useEffect, useState } from 'react';
 import { asset as assetUrl, repository } from '../lib/site';
 import { macInstallationSummary, macPackageDescription, macPackageLabel, type ReleaseDownloadKind } from '../lib/releases';
 
@@ -92,7 +95,7 @@ function DownloadCell({ screenAsset, platform, manifest }: { screenAsset: Screen
       })}
     </div>
     {otherDownloads.length > 0 && <details className="download-formats">
-      <summary>Other formats</summary>
+      <summary aria-label={`Other formats for ${screenAsset.name} on ${platform.label}`}>Other formats</summary>
       <ul>{otherDownloads.map((download) => <li key={download.filename}>
         <a href={download.url} aria-label={`Download ${screenAsset.name} for ${platform.label} (${architectureLabel(platform.id, download.arch)}), ${platform.id === 'macos' ? `${macPackageDescription(download)}, ` : ''}${download.format}, ${fileSize(download.size)}`}>
           {download.format.toUpperCase()}<span>{platform.id === 'macos' && `${macPackageLabel(download)} · `}{architectureLabel(platform.id, download.arch)} · {fileSize(download.size)}</span>
@@ -103,9 +106,15 @@ function DownloadCell({ screenAsset, platform, manifest }: { screenAsset: Screen
 }
 
 export function Downloads({ assets, manifest }: { assets: readonly ScreenAsset[]; manifest: ReleaseManifest }) {
+  const [selectedPlatform, setSelectedPlatform] = useState<Platform['id'] | null>(null);
   const available = manifest.downloads.some(publicDownload);
   const unsigned = manifest.downloads.some((download) => publicDownload(download) && download.platform !== 'linux' && !download.signed);
   const macInstallation = macInstallationSummary(manifest.downloads.filter(publicDownload));
+
+  useEffect(() => {
+    const requested = new URLSearchParams(window.location.search).get('platform');
+    if (requested === 'macos' || requested === 'windows' || requested === 'linux') setSelectedPlatform(requested);
+  }, []);
 
   return <section className="downloads-section" id="downloads" aria-labelledby="downloads-heading">
     <div className="downloads-heading">
@@ -124,17 +133,17 @@ export function Downloads({ assets, manifest }: { assets: readonly ScreenAsset[]
     <div className="downloads-table-wrap">
       <table className="downloads-table" role="table" aria-label="Screensaver downloads by asset and operating system">
         <caption className="landing-sr-only">Choose Bitcoin, Solana, Ethereum, or Hyperliquid, then download for Mac, Windows, or Linux, or open a live browser preview.</caption>
-        <thead role="rowgroup"><tr role="row"><th scope="col" role="columnheader">Asset</th>{platforms.map((platform) => <th scope="col" role="columnheader" key={platform.id}>{platform.label}</th>)}<th scope="col" role="columnheader">Try it first</th></tr></thead>
-        <tbody role="rowgroup">{assets.map((screenAsset) => <tr role="row" key={screenAsset.symbol} id={screenAsset.slug} data-asset={screenAsset.symbol}>
+        <thead role="rowgroup"><tr role="row"><th scope="col" role="columnheader">Asset</th>{platforms.map((platform) => <th scope="col" role="columnheader" key={platform.id} data-platform={platform.id} data-platform-target={selectedPlatform === platform.id ? 'true' : undefined}>{platform.label}</th>)}<th scope="col" role="columnheader">Try it first</th></tr></thead>
+        <tbody role="rowgroup">{assets.map((screenAsset) => <tr role="row" key={screenAsset.symbol} id={screenAsset.slug} data-asset={screenAsset.symbol} tabIndex={-1}>
           <th scope="row" role="rowheader" className="download-asset">
             <div className="download-asset-identity">
               {/* The canonical asset artwork is copied into the static site during assembly. */}
               {/* eslint-disable-next-line @next/next/no-img-element */}
-              <img src={assetUrl(`/${screenAsset.icon}`)} width="40" height="40" alt="" />
+              <img src={assetUrl(`/${screenAsset.icon}`)} width="40" height="40" alt="" loading="lazy" decoding="async" />
               <span><strong>{screenAsset.name}</strong><small>{screenAsset.symbol}</small></span>
             </div>
           </th>
-          {platforms.map((platform) => <td role="cell" key={platform.id} data-label={platform.label}><DownloadCell screenAsset={screenAsset} platform={platform} manifest={manifest} /></td>)}
+          {platforms.map((platform) => <td role="cell" key={platform.id} data-label={platform.label} data-platform={platform.id} data-platform-target={selectedPlatform === platform.id ? 'true' : undefined}><DownloadCell screenAsset={screenAsset} platform={platform} manifest={manifest} /></td>)}
           <td role="cell" data-label="Try it first" className="preview-cell"><a className="hig-button preview-link" data-intent="primary" href={assetUrl(`/preview/?asset=${encodeURIComponent(screenAsset.symbol)}`)} aria-label={`Preview ${screenAsset.name} screensaver`}><svg width="16" height="16" viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="m5 3 7 5-7 5V3Z" fill="currentColor" /></svg>Preview</a><span className="preview-caption">Live in your browser</span></td>
         </tr>)}</tbody>
       </table>

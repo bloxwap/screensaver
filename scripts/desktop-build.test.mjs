@@ -1,5 +1,4 @@
 import assert from 'node:assert/strict';
-import { spawnSync } from 'node:child_process';
 import { mkdtemp, mkdir, readFile, readdir, rm, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
@@ -11,8 +10,6 @@ import { isMainModule, runMain } from './lib/cli.mjs';
 import { artifactNames, desktopConfig, desktopOptions, nativePlatform, parseDesktopArgs, SUPPORTED_ARCHITECTURES } from './lib/desktop-config.cjs';
 import { main as stageMain, stageDesktop } from './stage-desktop.mjs';
 import { buildDesktop } from './desktop-build.mjs';
-
-const cliEnv = Object.fromEntries(Object.entries(process.env).filter(([key]) => key !== 'NODE_V8_COVERAGE'));
 
 const require = createRequire(import.meta.url);
 const afterPack = require('./verify-desktop.cjs');
@@ -246,13 +243,11 @@ test('desktop-config defaults, platform mapping, version validation, and stage-d
   await writeFile(path.join(badRoot, 'package.json'), JSON.stringify({ version: '1.2.3', devDependencies: { electron: '^45.0.0' } }));
   assert.throws(() => desktopOptions({ projectRoot: badRoot, platform: 'linux', arch: 'x64' }), /Pin the Electron devDependency/);
 
-  // stage-desktop main() success and CLI failure exit path.
+  // stage-desktop main() success and failure paths in-process.
   const goodRoot = await fixture(t);
   const staged = await stageMain(['--asset', 'BTC', '--platform', 'linux', '--arch', 'x64'], { projectRoot: goodRoot });
   assert.equal(staged.asset.symbol, 'BTC');
-  const cliFail = spawnSync(process.execPath, [path.resolve('scripts/stage-desktop.mjs'), '--platform', 'macos'], { encoding: 'utf8', env: cliEnv });
-  assert.equal(cliFail.status, 1);
-  assert.match(cliFail.stderr, /native \.saver bundle/);
+  await assert.rejects(stageMain(['--platform', 'macos']), /native \.saver bundle/);
 
   // cli.mjs runMain / isMainModule coverage (matching, non-matching, missing entry, Error & non-Error rejections).
   const fakeEntry = path.resolve('scripts/stage-desktop.mjs');
@@ -301,16 +296,26 @@ test('desktop-build orchestrates help, dry-run, renderer builds, macOS native bu
     /exit code unknown/,
   );
 
-  // macOS path with npm_execpath set and buildMac injected.
+  // macOS path with JS npm_execpath (npm) and binary npm_execpath (bun), with buildMac injected.
   process.env.npm_execpath = '/fake/npm-cli.js';
   process.env.CSC_LINK = 'secret-removed-in-preview';
   let macCalled = false;
+  const runCalls = [];
   await buildDesktop(['--asset', 'BTC', '--platform', 'macos', '--arch', 'arm64', '--dir'], {
     hostPlatform: 'macos',
-    run: () => ({ status: 0 }),
+    run: (command, args) => { runCalls.push([command, args]); return { status: 0 }; },
     buildMac: async (opts) => { macCalled = opts.dir === true; },
   });
   assert.equal(macCalled, true);
+  assert.deepEqual(runCalls[0], [process.execPath, ['/fake/npm-cli.js', 'run', 'build']]);
+
+  process.env.npm_execpath = '/fake/bin/bun';
+  await buildDesktop(['--asset', 'BTC', '--platform', 'macos', '--arch', 'arm64', '--dir'], {
+    hostPlatform: 'macos',
+    run: (command, args) => { runCalls.push([command, args]); return { status: 0 }; },
+    buildMac: async () => {},
+  });
+  assert.deepEqual(runCalls[1], ['/fake/bin/bun', ['run', 'build']]);
 
   // Linux/Windows Electron packaging path with --skip-build and injected stage + packager.
   let staged = false;
@@ -336,8 +341,6 @@ test('desktop-build orchestrates help, dry-run, renderer builds, macOS native bu
     },
   });
 
-  // CLI entrypoint error path.
-  const cliErr = spawnSync(process.execPath, [path.resolve('scripts/desktop-build.mjs'), '--unknown'], { encoding: 'utf8', env: cliEnv });
-  assert.equal(cliErr.status, 1);
-  assert.match(cliErr.stderr, /Unknown desktop build option/);
+  // Unknown CLI option fails in-process without spawning a child Node process.
+  await assert.rejects(buildDesktop(['--unknown']), /Unknown desktop build option/);
 });

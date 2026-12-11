@@ -1,9 +1,8 @@
 import assert from 'node:assert/strict';
-import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { mkdtemp, mkdir, readFile, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { join, resolve } from 'node:path';
+import { join } from 'node:path';
 import test from 'node:test';
 import { CATALOG, EMPTY_MANIFEST, checksumText, createManifest, downloadKind, expectedDownloads, normalizeManifest, releaseAssetUrl, releaseNotes, releaseResumeState, validateManifest, verifyReleaseAssets } from './lib/releases.mjs';
 import { fetchCurrentRelease, fetchReleaseManifest, main as fetchReleaseMain } from './fetch-release.mjs';
@@ -43,16 +42,19 @@ async function fixture(t, channel = 'preview') {
   const directory = await mkdtemp(join(tmpdir(), 'screensaver-release-'));
   t.after(() => rm(directory, { recursive: true, force: true }));
   const groups = new Map();
-  for (const entry of expectedDownloads(version)) {
+  const downloads = expectedDownloads(version);
+  for (const entry of downloads) {
     const key = `${entry.asset}-${entry.platform}-${entry.arch}`;
-    const folder = join(directory, key);
-    await mkdir(folder, { recursive: true });
-    const content = Buffer.from(`test installer ${entry.filename}`);
-    await writeFile(join(folder, entry.filename), content);
     if (!groups.has(key)) groups.set(key, { schemaVersion: 1, platform: entry.platform, asset: entry.asset, arch: entry.arch, version, channel, files: [] });
-    groups.get(key).files.push({ filename: entry.filename, sha256: createHash('sha256').update(content).digest('hex'), kind: entry.platform === 'macos' ? 'screensaver' : 'application', ...(entry.platform === 'macos' ? { verification: 'embedded-screensaver' } : {}), signed: channel === 'stable' && entry.platform !== 'linux', notarized: channel === 'stable', timestamped: channel === 'stable' });
   }
-  for (const [key, proof] of groups) await writeFile(join(directory, key, 'signing.json'), JSON.stringify(proof));
+  await Promise.all([...groups.keys()].map((key) => mkdir(join(directory, key), { recursive: true })));
+  await Promise.all(downloads.map(async (entry) => {
+    const key = `${entry.asset}-${entry.platform}-${entry.arch}`;
+    const content = Buffer.from(`test installer ${entry.filename}`);
+    groups.get(key).files.push({ filename: entry.filename, sha256: createHash('sha256').update(content).digest('hex'), kind: entry.platform === 'macos' ? 'screensaver' : 'application', ...(entry.platform === 'macos' ? { verification: 'embedded-screensaver' } : {}), signed: channel === 'stable' && entry.platform !== 'linux', notarized: channel === 'stable', timestamped: channel === 'stable' });
+    await writeFile(join(directory, key, entry.filename), content);
+  }));
+  await Promise.all([...groups].map(([key, proof]) => writeFile(join(directory, key, 'signing.json'), JSON.stringify(proof))));
   return { directory, version, tag: channel === 'stable' ? `v${version}` : `preview-v${version}-test`, channel };
 }
 
@@ -374,8 +376,6 @@ test('fetch-release sends auth headers when configured, validates array response
   await fetchReleaseMain(['--output', outFile], { fetchImpl: mockFetch([existing]) });
   assert.equal(JSON.parse(await readFile(outFile, 'utf8')).tag, existing.tag);
 
-  // CLI entrypoint error path (invalid flag fails before network).
-  const cliEnv = Object.fromEntries(Object.entries(process.env).filter(([key]) => key !== 'NODE_V8_COVERAGE'));
-  const cli = spawnSync(process.execPath, [resolve('scripts/fetch-release.mjs'), '--invalid-flag'], { encoding: 'utf8', env: cliEnv });
-  assert.equal(cli.status, 1);
+  // Invalid flag fails in-process before network.
+  await assert.rejects(fetchReleaseMain(['--invalid-flag']), /Unknown option/);
 });

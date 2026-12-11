@@ -1,8 +1,7 @@
-import { spawnSync } from 'node:child_process';
+import { execFile, spawnSync } from 'node:child_process';
 import { chmod, cp, mkdir, readFile, readdir, rm, stat, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
-import { buildDesktop } from './desktop-build.mjs';
 import { runMain } from './lib/cli.mjs';
 import { artifactNames, desktopOptions, parseDesktopArgs } from './lib/desktop-config.cjs';
 import { signMacOSBundle } from './sign-macos-bundle.mjs';
@@ -18,11 +17,24 @@ export function execute(command, args, options = {}) {
   return String(result.stdout ?? '').trim();
 }
 
+export function executeAsync(command, args, options = {}) {
+  return new Promise((done, reject) => {
+    execFile(command, args, { encoding: 'utf8', maxBuffer: 8 * 1024 * 1024, ...options }, (error, stdout, stderr) => {
+      if (error) {
+        const status = typeof error.code === 'number' ? error.code : (error.code ?? 'unknown');
+        reject(new Error(`${command} failed (${status}): ${String(stderr || stdout || '').trim()}`));
+      } else {
+        done(String(stdout ?? '').trim());
+      }
+    });
+  });
+}
+
 export async function verifyDiskImage(image, { run = execute, pause = delay, report = console.warn } = {}) {
   const waits = [1000, 2000, 4000];
   for (let attempt = 0; attempt < waits.length; attempt++) {
     try {
-      return run('hdiutil', ['verify', image]);
+      return await run('hdiutil', ['verify', image]);
     } catch (error) {
       // DiskImages may briefly retain the newly created image on CI runners.
       // Corrupt images and other errors must fail immediately, without retries.
@@ -31,7 +43,7 @@ export async function verifyDiskImage(image, { run = execute, pause = delay, rep
       await pause(waits[attempt]);
     }
   }
-  return run('hdiutil', ['verify', image]);
+  return await run('hdiutil', ['verify', image]);
 }
 
 export function macOSBuildPlan(input = {}) {
@@ -151,27 +163,41 @@ export async function buildMacOS(input = {}, { run = execute, host = process.pla
   const sdk = run('xcrun', ['--show-sdk-path']);
   // Each asset/architecture owns this output; remove old Electron bundles and
   // prior-version archives so a native release cannot accidentally include them.
-  await rm(plan.outputDirectory, { recursive: true, force: true });
-  await rm(plan.workDirectory, { recursive: true, force: true });
-  await mkdir(path.dirname(plan.binary), { recursive: true });
-  await mkdir(plan.resources, { recursive: true });
-  await mkdir(plan.workDirectory, { recursive: true });
-  await cp(renderer, path.join(plan.resources, 'dist'), { recursive: true });
-  await writeFile(path.join(plan.resources, 'edition.json'), `${JSON.stringify({ symbol: plan.asset.symbol, name: plan.asset.name, slug: plan.asset.slug }, null, 2)}\n`);
-  await writeFile(path.join(plan.bundle, 'Contents/Info.plist'), metadataPlist(bundleMetadata(plan)));
-  await writeFile(path.join(plan.bundle, 'Contents/PkgInfo'), 'BNDL????');
+  await Promise.all([
+    rm(plan.outputDirectory, { recursive: true, force: true }),
+    rm(plan.workDirectory, { recursive: true, force: true }),
+  ]);
+  await Promise.all([
+    mkdir(path.dirname(plan.binary), { recursive: true }),
+    mkdir(plan.resources, { recursive: true }),
+    mkdir(plan.workDirectory, { recursive: true }),
+  ]);
+  await Promise.all([
+    cp(renderer, path.join(plan.resources, 'dist'), { recursive: true }),
+    writeFile(path.join(plan.resources, 'edition.json'), `${JSON.stringify({ symbol: plan.asset.symbol, name: plan.asset.name, slug: plan.asset.slug }, null, 2)}\n`),
+    writeFile(path.join(plan.bundle, 'Contents/Info.plist'), metadataPlist(bundleMetadata(plan))),
+    writeFile(path.join(plan.bundle, 'Contents/PkgInfo'), 'BNDL????'),
+  ]);
   run('xcrun', swiftArguments(plan, sdk, sources), { cwd: plan.projectRoot, stdio: 'inherit' });
   await chmod(plan.binary, 0o755);
   const verified = await verifyMacOSBundle(plan, run);
+  const runAsync = run === execute ? executeAsync : (command, args, options) => Promise.resolve(run(command, args, options));
+  const diskRun = run === execute ? executeAsync : run;
   const packageArtifacts = input.dir ? undefined : async () => {
     const archiveDirectory = path.join(plan.workDirectory, 'archive');
     await mkdir(archiveDirectory, { recursive: true });
     await cp(plan.bundle, path.join(archiveDirectory, path.basename(plan.bundle)), { recursive: true });
     const [dmg, zip] = artifactNames(plan).map((filename) => path.join(plan.outputDirectory, filename));
-    run('ditto', ['-c', '-k', '--sequesterRsrc', '--keepParent', plan.bundle, zip]);
-    run('hdiutil', ['create', '-volname', plan.productName, '-srcfolder', archiveDirectory, '-format', 'UDZO', '-ov', dmg]);
-    await verifyDisk(dmg, { run });
-    run('unzip', ['-tq', zip]);
+    await Promise.all([
+      (async () => {
+        await runAsync('ditto', ['-c', '-k', '--sequesterRsrc', '--keepParent', plan.bundle, zip]);
+        await runAsync('unzip', ['-tq', zip]);
+      })(),
+      (async () => {
+        await runAsync('hdiutil', ['create', '-volname', plan.productName, '-srcfolder', archiveDirectory, '-format', 'UDZO', '-ov', dmg]);
+        await verifyDisk(dmg, { run: diskRun });
+      })(),
+    ]);
     return [dmg, zip];
   };
   const signing = await sign({ bundle: plan.bundle, channel: plan.channel, packageArtifacts });
@@ -180,10 +206,11 @@ export async function buildMacOS(input = {}, { run = execute, host = process.pla
   return { ...verified, files: signing.files ?? [], signed: signing.signed, notarized: signing.notarized };
 }
 
-export async function main(args = process.argv.slice(2), build = buildDesktop) {
+export async function main(args = process.argv.slice(2), build) {
   const input = parseDesktopArgs(args);
   if (input.platform && input.platform !== 'macos') throw new Error('macos-build.mjs only builds native Mac screen savers.');
-  await build(input.platform ? args : [...args, '--platform', 'macos']);
+  const runBuild = build ?? (await import('./desktop-build.mjs')).buildDesktop;
+  await runBuild(input.platform ? args : [...args, '--platform', 'macos']);
 }
 
 void runMain(import.meta.url, main);

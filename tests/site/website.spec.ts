@@ -67,14 +67,30 @@ test('homepage presents four assets and three operating systems without starting
     await expect(row.getByRole('rowheader')).toContainText(asset.name);
     await expect(row.getByRole('link', { name: `Preview ${asset.name} screensaver` })).toHaveAttribute('href', new URL(`preview/?asset=${asset.symbol}`, baseURL).pathname + `?asset=${asset.symbol}`);
     for (const os of ['Mac', 'Windows', 'Linux']) await expect(row.locator(`td[data-label="${os}"]`)).toBeVisible();
-    expect(await row.locator('img').evaluate((image) => (image as HTMLImageElement).complete && (image as HTMLImageElement).naturalWidth > 0)).toBe(true);
+    await row.locator('img').scrollIntoViewIfNeeded();
+    await expect.poll(() => row.locator('img').evaluate((image) => (image as HTMLImageElement).complete && (image as HTMLImageElement).naturalWidth > 0)).toBe(true);
   }
   await expectControlTargets(page, '#nd-nav a, #nd-nav button, .landing-actions a, .preview-link, .release-meta > a, .downloads-footnote > a, .footer-lockup, .footer-col a, .footer-base a');
-  expect(await page.locator('.footer-lockup img').evaluateAll((images) => images.every((image) => (image as HTMLImageElement).complete && (image as HTMLImageElement).naturalWidth > 0))).toBe(true);
+  await page.locator('.footer-lockup').scrollIntoViewIfNeeded();
+  await expect.poll(() => page.locator('.footer-lockup img').evaluateAll((images) => images.every((image) => (image as HTMLImageElement).complete && (image as HTMLImageElement).naturalWidth > 0))).toBe(true);
   expect(await page.locator('.landing-description').evaluate((element) => getComputedStyle(element).animationName)).toBe('none');
   expect(marketRequests).toEqual([]);
   expect(errors).toEqual([]);
   await page.screenshot({ path: info.outputPath('landing.png'), fullPage: true });
+});
+
+test('skip links move focus to landing and documentation main targets', async ({ page }) => {
+  for (const [path, target] of [['./', '#main-content'], ['docs/installation/', '#main-content']] as const) {
+    await page.goto(path);
+    const skip = page.getByRole('link', { name: 'Skip to main content', exact: true });
+    await expect(skip).toHaveAttribute('href', target);
+    await skip.focus();
+    await expect(skip).toBeFocused();
+    await page.keyboard.press('Enter');
+    const main = page.locator(target);
+    await expect(main).toHaveAttribute('tabindex', '-1');
+    await expect(main).toBeFocused();
+  }
 });
 
 test('every installer link matches the published manifest and absent releases have no placeholder downloads', async ({ page, request }) => {
@@ -118,6 +134,31 @@ test('every installer link matches the published manifest and absent releases ha
   }
 });
 
+test('other format disclosures expose asset and platform accessible names', async ({ page }) => {
+  await page.goto('./');
+  const summaries = page.locator('.download-formats > summary');
+  test.skip(await summaries.count() === 0, 'The current release manifest has no additional formats');
+  for (const summary of await summaries.all()) {
+    const platform = await summary.locator('xpath=ancestor::td[1]').getAttribute('data-label');
+    const symbol = await summary.locator('xpath=ancestor::tr[1]').getAttribute('data-asset');
+    const asset = assets.find((candidate) => candidate.symbol === symbol)!;
+    await expect(summary).toHaveAccessibleName(`Other formats for ${asset.name} on ${platform}`);
+  }
+});
+
+test('asset and platform deep links focus and identify their targets', async ({ page }) => {
+  for (const platform of ['macos', 'windows', 'linux']) {
+    await page.goto(`./?platform=${platform}#solana`);
+    const row = page.locator('tr#solana');
+    await expect(row).toBeFocused();
+    await expect(row).toHaveCSS('outline-style', 'solid');
+    await expect(page.locator('[data-platform-target="true"]')).toHaveCount(5);
+    await expect(page.locator(`[data-platform="${platform}"][data-platform-target="true"]`)).toHaveCount(5);
+  }
+  await page.goto('./?platform=invalid#solana');
+  await expect(page.locator('[data-platform-target="true"]')).toHaveCount(0);
+});
+
 test('download cards fit narrow screens and keep preview links keyboard accessible', async ({ page }, info) => {
   await page.emulateMedia({ reducedMotion: 'reduce' });
   for (const width of [320, 390]) {
@@ -156,9 +197,14 @@ for (const asset of assets) {
     await expect(page).toHaveTitle(`Bloxwap Screensaver · ${asset.name}`);
     await expect(page.getByTestId('price')).toHaveAttribute('aria-label', `${asset.name} ${asset.price.toFixed(2)} US dollars`);
     const back = page.getByRole('link', { name: 'Back to screensaver downloads' });
-    await expect(back).toHaveAttribute('href', baseURL!);
+    const returnUrl = `${baseURL}#${asset.slug}`;
+    await expect(back).toHaveAttribute('href', returnUrl);
     await back.click();
-    await expect(page).toHaveURL(baseURL!);
+    await expect(page).toHaveURL(returnUrl);
+    const row = page.locator(`tr#${asset.slug}`);
+    await expect(row).toHaveAttribute('tabindex', '-1');
+    await expect(row).toBeFocused();
+    await expect(row).toHaveCSS('outline-style', 'solid');
     await expect(page.getByRole('table', { name: 'Screensaver downloads by asset and operating system' })).toBeVisible();
   });
 }
@@ -182,6 +228,7 @@ test('installation docs support direct navigation, accessible controls, and stat
   await expect.poll(() => page.evaluate(() => navigator.clipboard.readText())).toBe('chmod +x ./bloxwap-screensaver.AppImage\n./bloxwap-screensaver.AppImage');
   await page.locator('[data-search-full]:visible, [data-search=""]:visible').first().click();
   const searchInput = page.getByRole('combobox', { name: 'Search' });
+  await expect(searchInput).toBeFocused();
   await searchInput.fill('installation');
   await expect(page.getByRole('listbox')).toContainText('Installation');
   await expectControlTargets(page, '.search-header input, .search-header button, #fd-search-list [role="option"]');
@@ -194,6 +241,56 @@ test('installation docs support direct navigation, accessible controls, and stat
   const search = await request.get('search.json');
   expect(search.status()).toBe(200);
   expect((await search.text()).toLowerCase()).toContain('install');
+});
+
+test('reduced transparency removes blur from docs chrome and search', async ({ page, browserName }) => {
+  test.skip(browserName !== 'chromium', 'Chromium CDP exposes reduced-transparency emulation');
+  const session = await page.context().newCDPSession(page);
+  await session.send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-transparency', value: 'reduce' }] });
+  await page.goto('./');
+  expect(await page.evaluate(() => matchMedia('(prefers-reduced-transparency: reduce)').matches)).toBe(true);
+  const header = page.locator('#nd-nav > .backdrop-blur-lg');
+  await expect(header).toHaveCSS('backdrop-filter', 'none');
+  expect(await header.evaluate((element) => {
+    const reference = document.createElement('div');
+    reference.style.background = 'var(--hig-background)';
+    document.body.append(reference);
+    const background = getComputedStyle(reference).backgroundColor;
+    reference.remove();
+    return getComputedStyle(element).backgroundColor === background;
+  })).toBe(true);
+  await page.locator('[data-search-full]:visible, [data-search=""]:visible').first().click();
+  await expect(page.locator('.search-overlay')).toHaveCSS('backdrop-filter', 'none');
+  await page.keyboard.press('Escape');
+
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto('docs/installation/');
+  await expect(page.locator('#nd-subnav')).toHaveCSS('backdrop-filter', 'none');
+  await expect(page.locator('[data-toc-popover] > header')).toHaveCSS('backdrop-filter', 'none');
+  await page.locator('#nd-subnav button').last().click();
+  const sidebarOverlay = page.locator('.backdrop-blur-xs:visible');
+  await expect(sidebarOverlay).toHaveCSS('backdrop-filter', 'none');
+  expect(await sidebarOverlay.evaluate((element) => getComputedStyle(element).backgroundColor)).not.toBe('rgba(0, 0, 0, 0)');
+});
+
+test('forced colors preserve download targets and search selection at mobile width', async ({ page, browserName }) => {
+  test.skip(browserName !== 'chromium', 'Chromium exposes forced-colors emulation');
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.emulateMedia({ forcedColors: 'active', reducedMotion: 'reduce' });
+  await page.goto('./?platform=macos#bitcoin');
+  const row = page.locator('tr#bitcoin');
+  await expect(row).toBeFocused();
+  await expect(row).toHaveCSS('outline-style', 'solid');
+  await expect(page.locator('td[data-platform-target="true"]').first()).toHaveCSS('outline-style', 'solid');
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+
+  await page.locator('[data-search-full]:visible, [data-search=""]:visible').first().click();
+  const search = page.getByRole('combobox', { name: 'Search' });
+  await search.fill('installation');
+  const selected = page.locator('#fd-search-list [role="option"][aria-selected="true"]').first();
+  await expect(selected).toBeVisible();
+  await expect(selected).toHaveCSS('outline-style', 'solid');
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
 });
 
 test('landing and docs reflow at 390px with 200 percent text and reduced motion', async ({ page }, info) => {

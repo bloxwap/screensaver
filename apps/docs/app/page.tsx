@@ -1,8 +1,7 @@
 import Link from 'next/link';
-import { HomeLayout } from 'fumadocs-ui/layouts/home';
 import { Downloads, type ReleaseManifest } from '@/components/downloads';
+import { HomeLayout } from '@/components/home-layout';
 import { SiteFooter } from '@/components/site-footer';
-import { layoutOptions } from '@/lib/site';
 import { isNativeMacDownload } from '@/lib/releases';
 import assets from '../../../config/assets.json';
 import releases from '../../../config/releases.json';
@@ -11,8 +10,8 @@ import './landing.css';
 export default function Home() {
   const manifest = releases as ReleaseManifest;
   const hasNativeMac = manifest.downloads.some(isNativeMacDownload);
-  return <HomeLayout {...layoutOptions()}>
-    <main className="screensaver-home">
+  return <HomeLayout>
+    <main className="screensaver-home" id="main-content" tabIndex={-1}>
       <section className="landing-hero" aria-labelledby="screensaver-title">
         <div className="landing-hero-copy">
           <p className="landing-eyebrow"><span className="landing-status-dot" aria-hidden="true" />Bloxwap / Screensaver</p>

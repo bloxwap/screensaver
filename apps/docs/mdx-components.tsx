@@ -11,6 +11,12 @@ function DocsLink({ href, children, ...props }: ComponentPropsWithoutRef<'a'>) {
   return <a href={href} {...props}>{children}</a>;
 }
 
+function DocsTable(props: ComponentPropsWithoutRef<'table'>) {
+  return <div className="docs-table-scroll prose-no-margin" role="region" aria-label="Scrollable table" tabIndex={0}>
+    <table {...props} />
+  </div>;
+}
+
 export function getMDXComponents(components: MDXComponents = {}): MDXComponents {
-  return { ...defaults, a: DocsLink, ...components };
+  return { ...defaults, a: DocsLink, table: DocsTable, ...components };
 }

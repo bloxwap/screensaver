@@ -34,19 +34,28 @@ if (!existing) gh(...args);
 async function walk(path) {
   return (await Promise.all((await readdir(path, { withFileTypes: true })).map((entry) => entry.isDirectory() ? walk(join(path, entry.name)) : entry.isFile() ? [join(path, entry.name)] : []))).flat();
 }
-const allowed = new Set(manifest.downloads.map((entry) => entry.filename));
-const files = (await walk(resolve(values.directory))).filter((path) => allowed.has(basename(path)));
-if (files.length !== allowed.size) throw new Error('Installer set changed after manifest generation');
-for (const file of files) {
-  const entry = manifest.downloads.find((download) => download.filename === basename(file));
+const downloadsByName = new Map(manifest.downloads.map((entry) => [entry.filename, entry]));
+const existingByName = new Map((existing?.assets ?? []).map((asset) => [asset.name, asset]));
+const files = (await walk(resolve(values.directory))).filter((file) => downloadsByName.has(basename(file)));
+if (files.length !== downloadsByName.size || new Set(files.map((file) => basename(file))).size !== downloadsByName.size) {
+  throw new Error('Installer set changed after manifest generation');
+}
+const pendingUploads = (await Promise.all(files.map(async (file) => {
+  const entry = downloadsByName.get(basename(file));
   if (await sha256File(file) !== entry.sha256) throw new Error(`Installer changed after manifest generation: ${entry.filename}`);
-  const uploaded = existing?.assets.find((asset) => asset.name === entry.filename);
+  const uploaded = existingByName.get(entry.filename);
   if (uploaded) {
     if (uploaded.size !== entry.size || uploaded.digest !== `sha256:${entry.sha256}`) throw new Error(`Draft already contains a different artifact: ${entry.filename}`);
-  } else gh('release', 'upload', manifest.tag, file, '--repo', REPOSITORY);
+    return null;
+  }
+  return file;
+}))).filter(Boolean);
+const UPLOAD_BATCH_SIZE = 10;
+for (let index = 0; index < pendingUploads.length; index += UPLOAD_BATCH_SIZE) {
+  gh('release', 'upload', manifest.tag, ...pendingUploads.slice(index, index + UPLOAD_BATCH_SIZE), '--repo', REPOSITORY);
 }
 // Retrying an incomplete matching draft can regenerate metadata; public assets are never overwritten.
-for (const file of [resolve(values.metadata, 'release-manifest.json'), resolve(values.metadata, 'SHA256SUMS')]) gh('release', 'upload', manifest.tag, file, '--repo', REPOSITORY, '--clobber');
+gh('release', 'upload', manifest.tag, resolve(values.metadata, 'release-manifest.json'), resolve(values.metadata, 'SHA256SUMS'), '--repo', REPOSITORY, '--clobber');
 // REST lookup by pending tag cannot find a draft. The CLI resolves its database id via GraphQL.
 const { databaseId } = JSON.parse(gh('release', 'view', manifest.tag, '--repo', REPOSITORY, '--json', 'databaseId'));
 const release = JSON.parse(gh('api', `repos/${REPOSITORY}/releases/${databaseId}`));

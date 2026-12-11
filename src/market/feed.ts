@@ -97,8 +97,11 @@ export function startMarketFeed(publish: (snapshot: MarketSnapshot) => void, ass
     });
     void subscriptions.activeAssetCtx({ coin: symbol }, ({ coin, ctx }) => {
       if (stopped || current !== transport || coin !== symbol) return;
-      state.previousDay = positive(ctx.prevDayPx);
-      state.dayVolume = positive(ctx.dayNtlVlm);
+      const previousDay = positive(ctx.prevDayPx);
+      const dayVolume = positive(ctx.dayNtlVlm);
+      if (state.previousDay === previousDay && state.dayVolume === dayVolume) return;
+      state.previousDay = previousDay;
+      state.dayVolume = dayVolume;
       emit();
     }).catch(() => {
       // Retry the connection if either subscription could not be established.

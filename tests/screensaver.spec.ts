@@ -220,10 +220,10 @@ for (const { name, userAgent, platform, platformId } of [
   { name: 'Windows', userAgent: 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/120 Safari/537.36', platform: 'Win32', platformId: 'windows' },
   { name: 'Linux', userAgent: 'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 Chrome/120 Safari/537.36', platform: 'Linux x86_64', platformId: 'linux' },
 ]) {
-  test(`${name} download opens the public website for the selected platform`, async ({ page }) => {
+  test(`${name} download CTA opens the public website in a new tab`, async ({ page }) => {
     await mockPlatform(page, userAgent, platform);
     await openInstallDialog(page);
-    const download = page.getByRole('link', { name: `Download for ${name}`, exact: true });
+    const download = page.getByRole('link', { name: `View downloads for ${name} (opens in a new tab)`, exact: true });
     await expect(download).toBeVisible();
     await expect(download).toHaveAttribute('href', `https://bloxwap.github.io/screensaver/?platform=${platformId}#bitcoin`);
     await expect(download).toHaveAttribute('target', '_blank');
@@ -234,7 +234,7 @@ for (const { name, userAgent, platform, platformId } of [
   });
 }
 
-test('Android uses native app installation when available', async ({ page }) => {
+test('Android installation acceptance announces status and restores trigger focus', async ({ page }) => {
   await mockPlatform(page, 'Mozilla/5.0 (Linux; Android 15) AppleWebKit/537.36 Chrome/120 Mobile Safari/537.36', 'Linux armv8l');
   await mockMarket(page);
   await page.goto('/');
@@ -249,9 +249,35 @@ test('Android uses native app installation when available', async ({ page }) => 
     window.dispatchEvent(event);
   });
   await page.mouse.move(40, 100);
-  await page.getByRole('button', { name: /Install/ }).click();
+  const trigger = page.getByRole('button', { name: /Install/ });
+  await trigger.click();
   await page.getByRole('button', { name: 'Install for Android', exact: true }).click();
   await expect.poll(() => page.evaluate(() => (window as unknown as { __installPromptCount: number }).__installPromptCount)).toBe(1);
+  await expect(page.getByRole('dialog')).toHaveCount(0);
+  await expect(page.locator('.toast')).toContainText('Installation accepted.');
+  await expect(trigger).toBeFocused();
+});
+
+test('Android installation dismissal keeps a useful status and dialog focus', async ({ page }) => {
+  await mockPlatform(page, 'Mozilla/5.0 (Linux; Android 15) AppleWebKit/537.36 Chrome/120 Mobile Safari/537.36', 'Linux armv8l');
+  await mockMarket(page);
+  await page.goto('/');
+  await page.evaluate(() => {
+    const event = new Event('beforeinstallprompt');
+    Object.assign(event, {
+      prompt: async () => {},
+      userChoice: Promise.resolve({ outcome: 'dismissed' }),
+    });
+    window.dispatchEvent(event);
+  });
+  await page.mouse.move(40, 100);
+  await page.getByRole('button', { name: /Install/ }).click();
+  await page.getByRole('button', { name: 'Install for Android', exact: true }).click();
+  const dialog = page.getByRole('dialog');
+  await expect(dialog.getByRole('status')).toContainText('Installation dismissed.');
+  await expect(dialog).toContainText('Open the browser menu');
+  await expect(page.getByRole('button', { name: 'Install for Android', exact: true })).toHaveCount(0);
+  await expect(page.getByRole('button', { name: 'Close installation instructions' })).toBeFocused();
 });
 
 test('iPadOS uses the native share sheet for home-screen installation', async ({ page }) => {
@@ -267,7 +293,7 @@ test('iPadOS uses the native share sheet for home-screen installation', async ({
   expect(await page.evaluate(() => (window as unknown as { __shareData: ShareData | null }).__shareData?.url)).toBe(page.url());
 });
 
-test('desktop app settings replace the download action', async ({ page }) => {
+test('desktop settings use dialog semantics, restore focus, and close only on a true backdrop click', async ({ page }) => {
   await page.addInitScript(() => {
     const settings = { idleEnabled: false, idleMinutes: 5 };
     Object.defineProperty(window, 'screensaver', { value: {
@@ -279,7 +305,9 @@ test('desktop app settings replace the download action', async ({ page }) => {
   await mockMarket(page);
   await page.goto('/');
   await page.mouse.move(40, 100);
-  await page.getByRole('button', { name: /Settings/ }).click();
+  const trigger = page.getByRole('button', { name: /Settings/ });
+  await trigger.click();
+  const dialog = page.getByRole('dialog', { name: 'Screensaver settings' });
   const idle = page.getByLabel('Start when my computer is idle');
   await expect(idle).toBeVisible();
   await expect(page.locator('.install-primary')).toHaveCount(0);
@@ -287,6 +315,16 @@ test('desktop app settings replace the download action', async ({ page }) => {
   await expect(idle).toBeChecked();
   await page.getByLabel('Wait before starting').selectOption('15');
   await expect(page.getByLabel('Wait before starting')).toHaveValue('15');
+  const bounds = (await dialog.boundingBox())!;
+  await page.mouse.click(bounds.x + 8, bounds.y + bounds.height / 2);
+  await expect(dialog).toBeVisible();
+  await page.getByRole('button', { name: 'Close settings' }).click();
+  await expect(dialog).toHaveCount(0);
+  await expect(trigger).toBeFocused();
+  await trigger.click();
+  await page.mouse.click(0, 0);
+  await expect(dialog).toHaveCount(0);
+  await expect(trigger).toBeFocused();
 });
 
 test('full-screen grid flows left and reduced motion disables it', async ({ page }, info) => {
@@ -321,6 +359,32 @@ test('full-screen grid flows left and reduced motion disables it', async ({ page
   await page.screenshot({ path: `test-results/${info.project.name}-idle.png` });
   await page.emulateMedia({ reducedMotion: 'reduce' });
   await expect(grid).toHaveCSS('animation-name', 'none');
+  await expect(grid).toHaveCSS('will-change', 'auto');
+});
+
+test('reduced transparency keeps materials opaque and removes backdrop filters', async ({ page, browserName }) => {
+  test.skip(browserName !== 'chromium', 'Chromium CDP exposes reduced-transparency emulation');
+  const session = await page.context().newCDPSession(page);
+  await session.send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-transparency', value: 'reduce' }] });
+  await mockMarket(page);
+  await page.goto('/');
+  await expect(page.getByTestId('price')).toHaveAttribute('aria-label', 'Bitcoin 67001.50 US dollars');
+  expect(await page.evaluate(() => matchMedia('(prefers-reduced-transparency: reduce)').matches)).toBe(true);
+  const surfaces = page.locator('.asset-pill, .connection, .preview-return, .qr-link, .display-controls');
+  for (const surface of await surfaces.all()) await expect(surface).toHaveCSS('backdrop-filter', 'none');
+  expect(await surfaces.evaluateAll((elements) => {
+    const reference = document.createElement('div');
+    reference.style.background = 'var(--card)';
+    document.body.append(reference);
+    const background = getComputedStyle(reference).backgroundColor;
+    reference.remove();
+    return elements.every((element) => getComputedStyle(element).backgroundColor === background);
+  })).toBe(true);
+  await page.mouse.move(40, 100);
+  await page.getByRole('button', { name: /Install/ }).click();
+  const dialog = page.getByRole('dialog');
+  await expect(dialog).toBeVisible();
+  expect(await dialog.evaluate((element) => getComputedStyle(element, '::backdrop').backdropFilter)).toBe('none');
 });
 
 test('narrow screens keep the header, controls, and QR card in bounds', async ({ page }) => {
@@ -344,6 +408,67 @@ test('narrow screens keep the header, controls, and QR card in bounds', async ({
   expect(qr!.x + qr!.width).toBeLessThanOrEqual(320);
   expect(qr!.y + qr!.height).toBeLessThanOrEqual(740);
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+});
+
+test.describe('coarse-pointer accessibility', () => {
+  test.use({ hasTouch: true, isMobile: true });
+
+  test('browser Controls stays discoverable and all control targets have both minimum dimensions', async ({ page }) => {
+    await page.setViewportSize({ width: 390, height: 844 });
+    await mockMarket(page);
+    await page.goto('/');
+    expect(await page.evaluate(() => matchMedia('(pointer: coarse)').matches)).toBe(true);
+    const toggle = page.getByRole('button', { name: 'Controls', exact: true });
+    await expect(toggle).toBeVisible();
+    await expect(toggle).toHaveAttribute('aria-expanded', 'false');
+    await toggle.tap();
+    await expect(toggle).toHaveAttribute('aria-expanded', 'true');
+    await expect(page.locator('.display-controls')).toHaveCSS('opacity', '1');
+    for (const button of await page.locator('.display-controls button').all()) {
+      const bounds = (await button.boundingBox())!;
+      expect(bounds.width).toBeGreaterThanOrEqual(48);
+      expect(bounds.height).toBeGreaterThanOrEqual(48);
+    }
+    await page.getByRole('button', { name: '5M', exact: true }).tap();
+    await expect(page.getByRole('button', { name: '5M', exact: true })).toHaveCSS('border-bottom-width', '2px');
+    await toggle.tap();
+    await expect(toggle).toHaveAttribute('aria-expanded', 'false');
+  });
+
+  test('desktop settings retain coarse targets and prevent input zoom', async ({ page }) => {
+    await page.addInitScript(() => {
+      Object.defineProperty(window, 'screensaver', { value: {
+        dismiss: () => {},
+        getSettings: async () => ({ idleEnabled: false, idleMinutes: 5 }),
+        setSettings: async (next: { idleEnabled: boolean; idleMinutes: number }) => next,
+      } });
+    });
+    await mockMarket(page);
+    await page.goto('/');
+    await expect(page.getByRole('button', { name: 'Controls', exact: true })).toHaveCount(0);
+    await page.touchscreen.tap(40, 100);
+    await page.getByRole('button', { name: /Settings/ }).tap();
+    const select = page.getByLabel('Wait before starting');
+    await expect(select).toBeVisible();
+    await expect(select).toHaveCSS('font-size', '16px');
+    for (const locator of [select, page.locator('.desktop-settings label').first(), page.getByRole('button', { name: 'Close settings' })]) {
+      const bounds = (await locator.boundingBox())!;
+      expect(bounds.width).toBeGreaterThanOrEqual(48);
+      expect(bounds.height).toBeGreaterThanOrEqual(48);
+    }
+  });
+});
+
+test('selected chart window retains a forced-colors indicator', async ({ page }) => {
+  await page.emulateMedia({ forcedColors: 'active' });
+  await mockMarket(page);
+  await page.goto('/');
+  await page.mouse.move(40, 100);
+  const selected = page.getByRole('button', { name: '1H', exact: true });
+  await selected.click();
+  await expect(selected).toHaveAttribute('aria-pressed', 'true');
+  await expect(selected).toHaveCSS('border-bottom-width', '2px');
+  await expect(selected).toHaveCSS('outline-style', 'solid');
 });
 
 test('server-delayed prices are never labeled live', async ({ page }) => {
@@ -440,7 +565,7 @@ test('browser previews ignore desktop idle mode and retain visible navigation', 
   await page.setViewportSize({ width: 390, height: 844 });
   await page.goto('/?asset=HYPE&mode=idle');
   await expect(page.locator('.screensaver')).not.toHaveClass(/automatic/);
-  await expect(page.getByRole('link', { name: 'Back to screensaver downloads' })).toBeVisible();
+  await expect(page.getByRole('link', { name: 'Back to screensaver downloads' })).toHaveAttribute('href', 'https://bloxwap.github.io/screensaver/#hyperliquid');
   await page.mouse.move(120, 200);
   await expect(page.getByRole('navigation', { name: 'Screensaver controls' })).toHaveCSS('opacity', '1');
   const asset = await page.locator('.asset-pill').boundingBox();
@@ -469,7 +594,7 @@ test('Solana installation links back to the Solana download row', async ({ page 
   await page.mouse.move(40, 100);
   await page.getByRole('button', { name: /Install/ }).click();
   await expect(page.getByRole('heading', { name: 'Keep Solana in view.' })).toBeVisible();
-  await expect(page.getByRole('link', { name: 'Download for macOS', exact: true })).toHaveAttribute('href', 'https://bloxwap.github.io/screensaver/?platform=macos#solana');
+  await expect(page.getByRole('link', { name: 'View downloads for macOS (opens in a new tab)', exact: true })).toHaveAttribute('href', 'https://bloxwap.github.io/screensaver/?platform=macos#solana');
 });
 
 test('wake lock remains opt-in and recovers when visibility changes during a pending release', async ({ page }) => {
@@ -566,6 +691,7 @@ for (const asset of [
     await expect(page.locator('.screensaver')).not.toHaveClass(/controls-visible/);
     await expect(page.getByRole('navigation', { name: 'Screensaver controls' })).toHaveCount(0);
     await expect(page.getByRole('button', { name: /Install|Settings/ })).toHaveCount(0);
+    await expect(page.getByRole('button', { name: 'Controls', exact: true })).toHaveCount(0);
     await expect(page.getByRole('link', { name: 'Back to screensaver downloads' })).toHaveCount(0);
     await expect(page.getByRole('button', { name: 'Keep screen awake' })).toHaveCount(0);
     await expect(page.getByRole('button', { name: /Enter full screen|Exit full screen/ })).toHaveCount(0);
@@ -641,15 +767,35 @@ for (const asset of [
   });
 }
 
-test('compact browser previews retain the browser QR presentation', async ({ page }) => {
+test('compact browser previews keep the masthead, controls, and QR usable', async ({ page }) => {
   await mockMarket(page);
   await page.setViewportSize({ width: 320, height: 240 });
   await page.goto('/?isPreview=true&nativeScreensaver=true');
   await expect(page.getByTestId('price')).toHaveAttribute('aria-label', 'Bitcoin 67001.50 US dollars');
   await expect(page.locator('.screensaver')).toHaveAttribute('data-host', 'browser');
   expect(await page.locator('.screensaver').getAttribute('data-native-preview')).toBeNull();
+  const qrLink = page.getByRole('link', { name: 'Open Bitcoin on Bloxwap', exact: true });
   await expect(page.locator('.qr-block')).toBeVisible();
-  await expect(page.getByRole('link', { name: 'Open Bitcoin on Bloxwap', exact: true })).toBeVisible();
+  await expect(qrLink).toBeVisible();
+  await page.mouse.move(160, 120);
+  await expect(page.locator('.display-controls')).toHaveCSS('opacity', '1');
+  const layout = await page.evaluate(() => {
+    const bounds = (selector: string) => {
+      const rect = document.querySelector(selector)!.getBoundingClientRect();
+      return { x: rect.x, y: rect.y, right: rect.right, bottom: rect.bottom };
+    };
+    return { asset: bounds('.asset-pill'), status: bounds('.connection'), controls: bounds('.display-controls'), qr: bounds('.qr-link') };
+  });
+  const separate = (a: typeof layout.asset, b: typeof layout.asset) =>
+    a.right <= b.x || b.right <= a.x || a.bottom <= b.y || b.bottom <= a.y;
+  expect(separate(layout.asset, layout.status)).toBe(true);
+  expect(separate(layout.controls, layout.qr)).toBe(true);
+  for (const bounds of Object.values(layout)) {
+    expect(bounds.x).toBeGreaterThanOrEqual(0);
+    expect(bounds.y).toBeGreaterThanOrEqual(0);
+    expect(bounds.right).toBeLessThanOrEqual(320);
+    expect(bounds.bottom).toBeLessThanOrEqual(240);
+  }
 });
 
 test('full native display keeps its QR outside the Settings thumbnail mode', async ({ page }) => {

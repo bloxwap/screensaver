@@ -1,0 +1,29 @@
+# Bloxwap Screensaver
+
+> Live Bitcoin, Solana, Ethereum, and Hyperliquid screensavers for Mac, Windows, Linux, and the web. Pick an asset, download your edition, or preview it in your browser.
+
+## Site
+
+- [Downloads and browser previews](https://bloxwap.github.io/screensaver/): download Mac, Windows, and Linux editions or launch a live browser preview
+- [Preview Bitcoin (BTC)](https://bloxwap.github.io/screensaver/preview/?asset=BTC)
+- [Preview Solana (SOL)](https://bloxwap.github.io/screensaver/preview/?asset=SOL)
+- [Preview Ethereum (ETH)](https://bloxwap.github.io/screensaver/preview/?asset=ETH)
+- [Preview Hyperliquid (HYPE)](https://bloxwap.github.io/screensaver/preview/?asset=HYPE)
+
+## Docs
+
+- [Get started](https://bloxwap.github.io/screensaver/docs/): put Bitcoin, Solana, Ethereum, or Hyperliquid on your screen
+- [Installation](https://bloxwap.github.io/screensaver/docs/installation/): install, update, or remove an edition on Mac, Windows, or Linux
+- [Live preview](https://bloxwap.github.io/screensaver/docs/preview/): run a screensaver locally in your browser, with no installation
+- [Screen saver settings](https://bloxwap.github.io/screensaver/docs/settings/): configure native macOS activation or the Windows and Linux desktop apps
+- [Troubleshooting](https://bloxwap.github.io/screensaver/docs/troubleshooting/): resolve download, price, fullscreen, and desktop activation issues
+- [Development](https://bloxwap.github.io/screensaver/docs/development/): run the renderer, website, and desktop editions from one checkout
+- [Releasing](https://bloxwap.github.io/screensaver/docs/releasing/): build public preview downloads and prepare a verified stable release
+- [Data and display](https://bloxwap.github.io/screensaver/docs/data-and-display/): how quotes, chart history, motion, and trade QR codes work
+
+## Indexes
+
+- [Sitemap](https://bloxwap.github.io/screensaver/sitemap.xml)
+- [Search index](https://bloxwap.github.io/screensaver/search.json)
+- [Releases manifest](https://bloxwap.github.io/screensaver/releases.json)
+- [Source](https://github.com/bloxwap/screensaver)
