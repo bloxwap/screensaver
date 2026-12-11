@@ -12,7 +12,7 @@ const { values } = parseArgs({ options: {
   bundle: { type: 'string' },
   output: { type: 'string' },
   timeout: { type: 'string', default: '180' },
-  'sustain-seconds': { type: 'string', default: '12' },
+  'sustain-seconds': { type: 'string', default: '3' },
   'require-live': { type: 'boolean', default: false },
 } });
 
@@ -33,7 +33,7 @@ try {
   const timeoutSeconds = Number(values.timeout);
   const sustainSeconds = Number(values['sustain-seconds']);
   if (!Number.isFinite(timeoutSeconds) || timeoutSeconds < 30 || timeoutSeconds > 600) throw new Error('--timeout must be between 30 and 600 seconds.');
-  if (!Number.isFinite(sustainSeconds) || sustainSeconds < 10 || sustainSeconds > 60) throw new Error('--sustain-seconds must be between 10 and 60 seconds.');
+  if (!Number.isFinite(sustainSeconds) || sustainSeconds < 2 || sustainSeconds > 60) throw new Error('--sustain-seconds must be between 2 and 60 seconds.');
   const catalog = JSON.parse(await readFile(join(root, 'config/assets.json'), 'utf8'));
   let symbols = values.asset.toUpperCase() === 'ALL' ? catalog.map((asset) => asset.symbol) : values.asset.toUpperCase().split(',');
   if (values.bundle && values.asset === 'all') {

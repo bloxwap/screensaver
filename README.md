@@ -3,7 +3,8 @@
 <p align="center"><strong>Live Bitcoin, Solana, Ethereum, and Hyperliquid screensavers for macOS, Windows, Linux, and the web. <a href="https://bloxwap.github.io/screensaver/">Download or try the live preview</a>.</strong></p>
 
 <p align="center">
-  <a href="https://github.com/bloxwap/screensaver/releases"><img alt="GitHub release" src="https://img.shields.io/github/v/release/bloxwap/screensaver?include_prereleases&amp;style=flat-square"></a>
+  <a href="https://github.com/bloxwap/screensaver/releases"><img alt="GitHub release" src="https://img.shields.io/github/v/release/bloxwap/screensaver?include_prereleases&amp;style=flat-square&amp;color=blue"></a>
+  <a href="https://github.com/bloxwap/screensaver/actions/workflows/desktop.yml"><img alt="CI" src="https://img.shields.io/github/actions/workflow/status/bloxwap/screensaver/desktop.yml?branch=main&amp;label=CI&amp;style=flat-square"></a>
 </p>
 
 ## Features
@@ -21,14 +22,14 @@ Choose an asset and operating system on the [download page](https://bloxwap.gith
 | Platform | Downloads and installation |
 | --- | --- |
 | macOS 13+ | Apple silicon (`arm64`) and Intel (`x64`) DMG/ZIP downloads contain a native `.saver`. Copy it into `~/Library/Screen Savers` for your account or `/Library/Screen Savers` for all users, then select it in macOS Screen Saver settings. |
-| Windows | x64 desktop app installer. This is a standalone app, not a native `.scr` screen saver. |
+| Windows | x64 desktop app installer. This is a standalone app, not a native `.scr` screensaver. |
 | Linux | x64 AppImage and DEB desktop apps. Runtime, tray, and idle-detection support depend on the distribution and desktop session. |
 
-Archived Mac downloads labeled **App** are older `0.1.x` desktop apps, not native screen savers. Quit and remove an old app separately before using the `0.2.x` `.saver`. See the [installation guide](https://bloxwap.github.io/screensaver/docs/installation/) for AppImage permissions, updates, removal, and archived-app installation.
+Archived macOS downloads labeled **App** are older `0.1.x` desktop apps, not native screensavers. Quit and remove an old app separately before using the `0.2.x` `.saver`. See the [installation guide](https://bloxwap.github.io/screensaver/docs/installation/) for AppImage permissions, updates, removal, and archived-app installation.
 
 ## Release status
 
-`0.2.0` is a public unsigned preview; operating systems may show publisher warnings or block installation. Stable Mac and Windows releases require signing and verification. See [GitHub Releases](https://github.com/bloxwap/screensaver/releases) and the [release guide](RELEASE.md).
+`0.2.0` is a public unsigned preview; operating systems may show publisher warnings or block installation. Stable macOS and Windows releases require signing and verification. See [GitHub Releases](https://github.com/bloxwap/screensaver/releases) and the [release guide](RELEASE.md).
 
 macOS 13 is the native build target, not certification of every system version. Standalone native-bundle checks do not establish sustained rendering in System Settings or the `legacyScreenSaver` host; that verification remains open. See the [macOS host compatibility note](https://bloxwap.github.io/screensaver/docs/troubleshooting/#macos-host-compatibility).
 
@@ -48,44 +49,61 @@ On Windows and Linux, optional idle activation starts disabled in the app's **Se
 
 ## Documentation
 
-Browse the [documentation](https://bloxwap.github.io/screensaver/docs/) for [installation](https://bloxwap.github.io/screensaver/docs/installation/), [preview controls](https://bloxwap.github.io/screensaver/docs/preview/), [desktop settings](https://bloxwap.github.io/screensaver/docs/settings/), [data and display](https://bloxwap.github.io/screensaver/docs/data-and-display/), and [troubleshooting](https://bloxwap.github.io/screensaver/docs/troubleshooting/).
+Browse the [documentation](https://bloxwap.github.io/screensaver/docs/) for [installation](https://bloxwap.github.io/screensaver/docs/installation/), [preview controls](https://bloxwap.github.io/screensaver/docs/preview/), [desktop settings](https://bloxwap.github.io/screensaver/docs/settings/), [data and display](https://bloxwap.github.io/screensaver/docs/data-and-display/), [troubleshooting](https://bloxwap.github.io/screensaver/docs/troubleshooting/), [development](https://bloxwap.github.io/screensaver/docs/development/), and [releasing](https://bloxwap.github.io/screensaver/docs/releasing/).
 
 The Markdown/MDX source lives in [`apps/docs/content/docs/`](apps/docs/content/docs/). Maintainers can also consult the [release guide](RELEASE.md) and [signing setup](.github/SIGNING.md).
 
 ## Development
 
-Requires Node.js 24 or newer. Bun owns the workspace lockfile.
+Requires Bun and Node.js 24 or newer. This repository is a Bun workspace (`apps/docs/` contains the documentation and download website).
+
+| Directory | Purpose |
+| --- | --- |
+| `src/` | Shared React and Vite screensaver renderer |
+| `native/` | Native macOS `ScreenSaverView`/`WKWebView` `.saver` bundle source and smoke harness |
+| `desktop/` | Windows and Linux Electron desktop shell and tray host |
+| `apps/docs/` | Next.js and Fumadocs download and documentation website |
+| `config/` | Edition asset catalog (`assets.json`) and release manifest (`releases.json`) |
+| `scripts/` | Build, packaging, signing verification, and site-check scripts |
+| `tests/` | Playwright browser and static-site verification suites |
 
 ```sh
 bun install --frozen-lockfile
-npm run dev
+bun run dev
 ```
 
-The renderer opens at `http://127.0.0.1:5173`; use the same `?asset=` query parameters as the hosted preview. Run the standard checks from the repository root:
+The renderer opens at `http://127.0.0.1:5173`; use the same `?asset=` query parameters as the hosted preview. Use `bun run preview` to serve the production renderer build locally, and `bun run docs:dev` to build and serve the complete website at `http://127.0.0.1:3907/screensaver/` (rerun its build after source changes).
+
+Install Playwright browsers once before running the browser and site checks:
 
 ```sh
-npm run build
-npm test
-npx playwright install chromium webkit
-npm run test:browser
-npm run docs:check
-npm run docs:build
-npm run check:site
-npm run test:site
+bunx playwright install chromium webkit
 ```
 
-Install the Playwright browsers once before the browser checks. `npm run docs:dev` builds and serves the complete website at `http://127.0.0.1:3907/screensaver/`; rerun its build after source changes.
+Run the standard verification checks from the repository root (always use `bun run test` rather than bare `bun test`):
+
+```sh
+bun run build
+bun run test
+bun run test:browser
+bun run docs:check
+bun run docs:build
+bun run check:site
+bun run test:site
+```
+
+Use `bun run coverage` to run the unit test suite with 100% coverage thresholds.
 
 ### Desktop builds
 
 ```sh
-npm run desktop:pack -- --asset BTC
-npm run desktop:dist -- --asset SOL --arch arm64
+bun run desktop:pack -- --asset BTC
+bun run desktop:dist -- --asset SOL --arch arm64
 ```
 
-Build on the target operating system. `--asset` accepts BTC, SOL, ETH, or HYPE. Mac builds require Xcode Command Line Tools and support `arm64` and `x64`; Windows and Linux target `x64`. The second example packages Solana's native Mac `.saver` in DMG and ZIP. Outputs are isolated by edition, OS, and architecture under `release/`.
+Build on the target operating system. `--asset` accepts `BTC`, `SOL`, `ETH`, or `HYPE`. macOS builds require Xcode Command Line Tools and support `arm64` and `x64`; Windows and Linux target `x64`. The second example packages Solana's native macOS `.saver` in DMG and ZIP. Outputs are isolated by edition, OS, and architecture under `release/`. After building an unpacked macOS bundle for the current architecture, run `bun run test:macos -- --asset BTC --arch arm64` (or `--arch x64` on Intel) for the standalone native `ScreenSaverView`/`WKWebView` smoke check.
 
-`npm run desktop` starts the Electron development host, not the native Mac distribution path. Native installation and the real macOS screen-saver host need verification beyond browser tests and packaging. Release automation and its verification gates are documented in [RELEASE.md](RELEASE.md).
+`bun run desktop` starts the Electron development host, not the native macOS distribution path. Native installation and the real macOS screensaver host need verification beyond browser tests and packaging. Release automation and its verification gates are documented in the [release guide](RELEASE.md).
 
 ## License
 

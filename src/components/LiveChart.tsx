@@ -33,8 +33,6 @@ export function LiveChart({ asset = DEFAULT_ASSET, points, quote, windowMinutes,
     let width = host.clientWidth, height = host.clientHeight;
     let markerWidth = marker.getBoundingClientRect().width, markerHeight = marker.offsetHeight;
     let lastMarkerTop = NaN;
-    let lastReadoutLength = 0;
-    let markerMeasureUntil = 0;
     let density = 1;
     const presentation = createChartPresentation();
     const frameBuffer = createChartFrameBuffer();
@@ -55,16 +53,11 @@ export function LiveChart({ asset = DEFAULT_ASSET, points, quote, windowMinutes,
       if (quote) {
         const sampledPrice = advanceChartPresentation(presentation, price, frameTime, live ? Date.now() : quote.time, live, motion.matches);
         setReadoutPrice(sampledPrice);
-        const formattedLen = formatUsd(sampledPrice).length;
-        if (formattedLen !== lastReadoutLength) {
-          lastReadoutLength = formattedLen;
-          markerMeasureUntil = frameTime + 450;
-        }
       }
-      if (frameTime <= markerMeasureUntil) {
-        markerWidth = marker.getBoundingClientRect().width;
-        markerHeight = marker.offsetHeight;
-      }
+      // Measure before any style write so the trail tip never lags behind NumberFlow width changes
+      // (including reduced-motion snaps and delayed ResizeObserver notifications).
+      markerWidth = marker.getBoundingClientRect().width;
+      markerHeight = marker.offsetHeight;
       const shownPrice = quote ? presentation.value : price;
       const centerY = height / 2;
       const trailEnd = Math.max(EDGE + 40, width - 8 - markerWidth + 1);

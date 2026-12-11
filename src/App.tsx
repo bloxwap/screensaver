@@ -1,4 +1,4 @@
-import { lazy, Suspense, useEffect, useMemo, useState } from 'react';
+import { lazy, Suspense, useEffect, useMemo, useRef, useState } from 'react';
 import NumberFlow from '@number-flow/react';
 import { QRCodeSVG } from 'qrcode.react';
 import type { InstallPrompt } from './components/InstallDialog';
@@ -37,12 +37,14 @@ function AssetScreensaver({ asset, nativeHost, nativePreview }: { asset: Asset; 
   const [minutes, setMinutes] = useState(0);
   const [installOpen, setInstallOpen] = useState(false);
   const [prompt, setPrompt] = useState<InstallPrompt | null>(null);
+  const installTrigger = useRef<HTMLButtonElement>(null);
+  const installWasOpen = useRef(false);
   const status = feedStatus(market, display.now, display.online);
   const live = status === 'live';
   const browserPreview = !nativeHost && !window.screensaver;
-  const downloadsUrl = /\/preview\/(?:index\.html)?$/.test(location.pathname)
+  const downloadsUrl = `${/\/preview\/(?:index\.html)?$/.test(location.pathname)
     ? new URL('../', location.href).href
-    : 'https://bloxwap.github.io/screensaver/';
+    : 'https://bloxwap.github.io/screensaver/'}#${asset.slug}`;
 
   const qrCode = useMemo(
     () => <QRCodeSVG value={asset.tradeUrl} size={410} marginSize={2} level="Q" boostLevel={false} bgColor="#0a0a0a" fgColor="#ffffff" title={`Open ${asset.name} on Bloxwap`} />,
@@ -50,6 +52,11 @@ function AssetScreensaver({ asset, nativeHost, nativePreview }: { asset: Asset; 
   );
 
   useEffect(() => { document.title = `Bloxwap Screensaver · ${asset.name}`; }, [asset.name]);
+
+  useEffect(() => {
+    if (installWasOpen.current && !installOpen) installTrigger.current?.focus({ preventScroll: true });
+    installWasOpen.current = installOpen;
+  }, [installOpen]);
 
   useEffect(() => {
     if (nativeHost) return;
@@ -71,7 +78,7 @@ function AssetScreensaver({ asset, nativeHost, nativePreview }: { asset: Asset; 
         <span className="asset-symbol" aria-hidden="true">{asset.name}</span>
         <span className="asset-price" data-testid="header-price" data-price={market.quote?.price.toFixed(2) ?? ''} aria-hidden="true">{market.quote ? <NumberFlow value={market.quote.price} locales="en-US" format={USD_FORMAT} transformTiming={NUMBER_TIMING} /> : '—'}</span>
       </div>
-      <div className="connection" role="status" aria-live="polite"><span className="connection-light" /><span className="connection-status">{STATUS_LABEL[status]}</span><span className="connection-source">Hyperliquid</span></div>
+      <div className="connection" role="status" aria-live="polite" aria-atomic="true"><span className="connection-light" /><span className="connection-status">{STATUS_LABEL[status]}</span><span className="connection-source">Hyperliquid</span></div>
     </header>
 
     {browserPreview && <a className="preview-return" href={downloadsUrl} aria-label="Back to screensaver downloads"><span aria-hidden="true">←</span> Downloads</a>}
@@ -88,14 +95,15 @@ function AssetScreensaver({ asset, nativeHost, nativePreview }: { asset: Asset; 
       </a>
     </footer>
 
-    {!nativeHost && !display.automatic && <nav className="display-controls" aria-label="Screensaver controls">
+    {browserPreview && <button type="button" className="controls-toggle" aria-controls="screensaver-controls" aria-expanded={display.controls} onPointerDown={(event) => event.stopPropagation()} onKeyDown={(event) => { if (event.key === 'Enter' || event.key === ' ') event.stopPropagation(); }} onClick={() => display.setControls((visible) => !visible)}>Controls</button>}
+    {!nativeHost && !display.automatic && <nav id="screensaver-controls" className="display-controls" aria-label="Screensaver controls">
       <div className="time-controls" role="group" aria-label="Chart time window">{[0, 5, 15, 60].map((value) => <button key={value} onClick={() => setMinutes(value)} aria-pressed={minutes === value}>{value === 0 ? 'Live' : value === 60 ? '1H' : `${value}M`}</button>)}</div>
       <span className="control-divider" />
-      <button onClick={() => setInstallOpen(true)} aria-haspopup="dialog">{window.screensaver ? 'Settings' : 'Install'} <span aria-hidden="true">↓</span></button>
+      <button ref={installTrigger} onClick={() => setInstallOpen(true)} aria-haspopup="dialog" aria-expanded={installOpen} aria-controls="install-dialog">{window.screensaver ? 'Settings' : 'Install'} <span aria-hidden="true">↓</span></button>
       {'wakeLock' in navigator && <button className="awake-button" aria-label="Keep screen awake" title="Keep screen awake" aria-pressed={display.awake} onClick={() => display.setAwake(!display.awake)}><span className="awake-label">Keep awake</span><svg className="awake-icon" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" aria-hidden="true"><circle cx="12" cy="12" r="4" /><path d="M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.5 1.5m11 11L19 19M5 19l1.5-1.5m11-11L19 5" /></svg><span className="toggle-dot" /></button>}
       <button onClick={() => void display.toggleFullscreen()} aria-label={display.fullscreen ? 'Exit full screen' : 'Enter full screen'} title="Full screen"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" aria-hidden="true"><path d="M8 3H3v5m13-5h5v5M3 16v5h5m13-5v5h-5" /></svg></button>
     </nav>}
     {!nativeHost && display.message && <div className="toast" role="status">{display.message}<button onClick={() => display.setMessage('')} aria-label="Dismiss message">×</button></div>}
-    {!nativeHost && installOpen && <Suspense fallback={null}><InstallDialog asset={asset} onClose={() => setInstallOpen(false)} prompt={prompt} onPromptUsed={() => setPrompt(null)} /></Suspense>}
+    {!nativeHost && installOpen && <Suspense fallback={null}><InstallDialog asset={asset} onClose={() => setInstallOpen(false)} onStatus={display.setMessage} prompt={prompt} onPromptUsed={() => setPrompt(null)} /></Suspense>}
   </main>;
 }

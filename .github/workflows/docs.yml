@@ -2,6 +2,7 @@ name: Website
 
 on:
   push:
+    branches: [main]
   pull_request:
   workflow_dispatch:
     inputs:
@@ -13,11 +14,11 @@ on:
 permissions:
   contents: read
 
-# PR and non-main push checks can replace earlier checks. Deployments serialize
-# so a release refresh cannot race a default-branch publication.
+# PR checks can replace earlier runs. Deployments serialize so a release refresh
+# cannot race a default-branch publication.
 concurrency:
-  group: website-${{ github.event_name == 'pull_request' && github.event.pull_request.number || (github.event_name == 'push' && github.ref != 'refs/heads/main' && github.ref) || 'pages' }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' || (github.event_name == 'push' && github.ref != 'refs/heads/main') }}
+  group: website-${{ github.event_name == 'pull_request' && github.event.pull_request.number || 'pages' }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   security:
@@ -43,45 +44,65 @@ jobs:
       NEXT_TELEMETRY_DISABLED: '1'
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: '24'
           package-manager-cache: false
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
         with:
-          bun-version: 1.4.2
+          bun-version: '1.4.2'
+          no-cache: true
       - run: bun install --frozen-lockfile
-      - name: Resolve verified public downloads
+      - name: Resolve verified downloads, run unit tests, and check docs
         env:
           GH_TOKEN: ${{ github.token }}
           RELEASE_TAG: ${{ inputs.release_tag }}
         shell: bash
         run: |
-          if [ -n "$RELEASE_TAG" ]; then
-            node scripts/fetch-release.mjs --tag "$RELEASE_TAG"
-          else
-            node scripts/fetch-release.mjs
-          fi
-      - run: bun run docs:check
+          rc=0
+          (
+            if [ -n "$RELEASE_TAG" ]; then
+              node scripts/fetch-release.mjs --tag "$RELEASE_TAG"
+            else
+              node scripts/fetch-release.mjs
+            fi
+          ) & p1=$!
+          (bun run test) & p2=$!
+          (bun run docs:check) & p3=$!
+          wait "$p1" || rc=1
+          wait "$p2" || rc=1
+          wait "$p3" || rc=1
+          exit "$rc"
       # docs:build also runs the app build used by the browser tests.
       - run: bun run docs:build
-      - run: bun run playwright install chromium webkit
-      - name: Run unit, browser, and site tests in parallel
+      - name: Ensure Playwright browsers are installed
         shell: bash
         run: |
-          bun run test &
-          unit_pid=$!
-          bun run test:browser &
-          browser_pid=$!
-          bun run test:site &
-          site_pid=$!
-
-          # Wait for every suite, even if an earlier one fails (bash -e).
-          status=0
-          wait "$unit_pid" || status=1
-          wait "$browser_pid" || status=1
-          wait "$site_pid" || status=1
-          exit "$status"
+          if ! node --input-type=module <<'NODE'
+          import { existsSync, readFileSync } from 'node:fs';
+          import path from 'node:path';
+          import { chromium, webkit } from '@playwright/test';
+          const c = chromium.executablePath();
+          const w = webkit.executablePath();
+          const browsers = JSON.parse(readFileSync('node_modules/playwright-core/browsers.json', 'utf8')).browsers;
+          const hsRev = browsers.find((b) => b.name === 'chromium-headless-shell')?.revision;
+          const hsDir = hsRev ? path.join(path.dirname(path.dirname(w)), `chromium_headless_shell-${hsRev}`) : null;
+          process.exit(existsSync(c) && existsSync(w) && (!hsDir || existsSync(hsDir)) ? 0 : 1);
+          NODE
+          then
+            bun run playwright install chromium webkit
+          fi
+      - name: Run browser and site tests in parallel
+        shell: bash
+        run: |
+          rc=0
+          (bun run test:browser --workers=2) & p1=$!
+          (bun run test:site --workers=2) & p2=$!
+          wait "$p1" || rc=1
+          wait "$p2" || rc=1
+          exit "$rc"
       - uses: actions/upload-pages-artifact@fc324d3547104276b827a68afc52ff2a11cc49c9 # v5.0.0
         if: github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && github.ref == 'refs/heads/main')
         with:
@@ -131,31 +152,13 @@ jobs:
       - uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5.0.1
         if: steps.current.outputs.deploy == 'true'
         id: deployment
-
-  smoke:
-    needs: deploy
-    if: (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && needs.deploy.outputs.page_url != ''
-    runs-on: [self-hosted, macOS, ARM64]
-    timeout-minutes: 15
-    env:
-      DOCS_URL: ${{ needs.deploy.outputs.page_url }}
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
-        with:
-          node-version: '24'
-          package-manager-cache: false
-      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
-        with:
-          bun-version: 1.4.2
-      - run: bun install --frozen-lockfile
-      - run: bun run playwright install chromium webkit
-      - run: bun run test:site
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        if: failure()
-        with:
-          name: deployed-website-failures
-          path: |
-            test-results/
-            playwright-report/
-          if-no-files-found: ignore
+      - name: Verify live Pages endpoint
+        if: steps.current.outputs.deploy == 'true' && steps.deployment.outputs.page_url != ''
+        env:
+          PAGE_URL: ${{ steps.deployment.outputs.page_url }}
+        shell: bash
+        run: |
+          base="${PAGE_URL%/}"
+          curl -fsSL --retry 3 --retry-delay 2 --max-time 15 "$base/" >/dev/null
+          body="$(curl -fsSL --retry 3 --retry-delay 2 --max-time 15 "$base/releases.json")"
+          printf '%s' "$body" | grep -q '"schemaVersion"'

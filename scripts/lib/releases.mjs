@@ -114,12 +114,11 @@ export async function createManifest({ directory, version, tag, channel, publish
     }
   }
   if (installers.size !== expected.length) throw new Error(`Expected ${expected.length} installer files, got ${installers.size}`);
-  const downloads = [];
-  for (const item of expected) {
+  const downloads = await Promise.all(expected.map(async (item) => {
     const file = installers.get(item.filename);
     if (!file) throw new Error(`Missing installer: ${item.filename}`);
     const proof = proofs.get(item.filename);
-    const sha256 = await sha256File(file);
+    const [sha256, fileStat] = await Promise.all([sha256File(file), stat(file)]);
     if (!proof || proof.sha256 !== sha256 || proof.platform !== item.platform || typeof proof.signed !== 'boolean') throw new Error(`Missing or mismatched signing evidence: ${item.filename}`);
     if (proof.reportedAsset !== item.asset || proof.reportedVersion !== version || proof.reportedArch !== item.arch) throw new Error(`Signing evidence identifies a different asset, version, or architecture: ${item.filename}`);
     const kind = item.platform === 'macos' ? 'screensaver' : 'application';
@@ -127,8 +126,8 @@ export async function createManifest({ directory, version, tag, channel, publish
     if (item.platform === 'macos' && proof.verification !== 'embedded-screensaver') throw new Error(`Mac archive lacks verified embedded screensaver evidence: ${item.filename}`);
     if (channel === 'stable' && item.platform === 'macos' && (!proof.signed || !proof.notarized)) throw new Error(`Mac installer is not signed and notarized: ${item.filename}`);
     if (channel === 'stable' && item.platform === 'windows' && (!proof.signed || !proof.timestamped)) throw new Error(`Windows installer is not signed and timestamped: ${item.filename}`);
-    downloads.push({ ...item, kind: proof.kind, url: releaseAssetUrl(tag, item.filename, repository), size: (await stat(file)).size, sha256, signed: proof.signed });
-  }
+    return { ...item, kind: proof.kind, url: releaseAssetUrl(tag, item.filename, repository), size: fileStat.size, sha256, signed: proof.signed };
+  }));
   return validateManifest({ schemaVersion: 1, version, tag, publishedAt, releaseUrl: `https://github.com/${repository}/releases/tag/${encodeURIComponent(tag)}`, channel, downloads }, { catalog, repository, requireCurrentKinds: true });
 }
 

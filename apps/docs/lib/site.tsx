@@ -14,6 +14,9 @@ export function layoutOptions(): BaseLayoutProps {
     },
     githubUrl: repository,
     themeSwitch: { enabled: false },
-    links: [{ text: 'Docs', url: '/docs/', active: 'nested-url' }],
+    links: [
+      { text: 'Docs', url: '/docs/', active: 'nested-url' },
+      { text: 'Bloxwap', url: 'https://bloxwap.github.io/' },
+    ],
   };
 }

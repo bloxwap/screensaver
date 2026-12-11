@@ -1,9 +1,10 @@
 'use client';
 
 import { RootProvider } from 'fumadocs-ui/provider/next';
-import type { ReactNode } from 'react';
-import StaticSearch from './search';
+import { lazy, type ReactNode } from 'react';
+
+const StaticSearch = lazy(() => import('./search'));
 
 export function Provider({ children }: { children: ReactNode }) {
-  return <RootProvider theme={{ forcedTheme: 'dark' }} search={{ SearchDialog: StaticSearch }}>{children}</RootProvider>;
+  return <RootProvider theme={{ enabled: false }} search={{ SearchDialog: StaticSearch, preload: false }}>{children}</RootProvider>;
 }

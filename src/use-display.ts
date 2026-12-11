@@ -115,5 +115,5 @@ export function useDisplay() {
     } catch { setMessage('Full screen is unavailable in this browser. Try installing the app.'); }
   }
 
-  return { now, online, controls, awake, setAwake, message, setMessage, fullscreen, toggleFullscreen, automatic };
+  return { now, online, controls, setControls, awake, setAwake, message, setMessage, fullscreen, toggleFullscreen, automatic };
 }

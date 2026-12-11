@@ -1,5 +1,4 @@
 import { spawnSync } from 'node:child_process';
-import * as electronBuilder from 'electron-builder';
 import { runMain } from './lib/cli.mjs';
 import { desktopOptions, desktopConfig, artifactNames, nativePlatform, parseDesktopArgs } from './lib/desktop-config.cjs';
 import { buildMacOS, macOSBuildPlan } from './macos-build.mjs';
@@ -12,7 +11,7 @@ export async function buildDesktop(args = process.argv.slice(2), {
   run = spawnSync,
   buildMac = buildMacOS,
   stage = stageDesktop,
-  packager = electronBuilder,
+  packager,
 } = {}) {
   const input = parseDesktopArgs(args);
   if (input.help) {
@@ -38,7 +37,9 @@ export async function buildDesktop(args = process.argv.slice(2), {
   if (!input.skipBuild) {
     const npmCLI = process.env.npm_execpath;
     const build = npmCLI
-      ? run(process.execPath, [npmCLI, 'run', 'build'], { cwd: options.projectRoot, stdio: 'inherit' })
+      ? /\.[cm]?js$/i.test(npmCLI)
+        ? run(process.execPath, [npmCLI, 'run', 'build'], { cwd: options.projectRoot, stdio: 'inherit' })
+        : run(npmCLI, ['run', 'build'], { cwd: options.projectRoot, stdio: 'inherit' })
       : run(processPlatform === 'win32' ? 'npm.cmd' : 'npm', ['run', 'build'], { cwd: options.projectRoot, stdio: 'inherit' });
     if (build.error) throw build.error;
     if (build.status !== 0) throw new Error(`Renderer build failed with exit code ${build.status ?? 'unknown'}.`);
@@ -50,7 +51,7 @@ export async function buildDesktop(args = process.argv.slice(2), {
   await stage(options);
   // Pass an explicit target and architecture: runner defaults must never silently
   // relabel a different architecture as the artifact requested by the release job.
-  const { Arch, Platform, build } = packager;
+  const { Arch, Platform, build } = packager ?? await import('electron-builder');
   const platform = { windows: Platform.WINDOWS, linux: Platform.LINUX }[options.platform];
   await build({ projectDir: options.projectRoot, config: desktopConfig(options), targets: platform.createTarget(input.dir ? 'dir' : null, Arch[options.arch]), publish: 'never' });
   console.log(`Built ${options.productName} for ${options.platform}/${options.arch}: ${options.outputDirectory}`);

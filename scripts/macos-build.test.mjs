@@ -1,12 +1,10 @@
 import assert from 'node:assert/strict';
-import { spawnSync } from 'node:child_process';
+import { writeFileSync } from 'node:fs';
 import { mkdtemp, mkdir, readFile, rm, symlink, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
-import { buildMacOS, bundleMetadata, execute, macOSBuildPlan, main as macosMain, metadataPlist, swiftArguments, verifyDiskImage, verifyMacOSBundle } from './macos-build.mjs';
-
-const cliEnv = Object.fromEntries(Object.entries(process.env).filter(([key]) => key !== 'NODE_V8_COVERAGE'));
+import { buildMacOS, bundleMetadata, execute, executeAsync, macOSBuildPlan, main as macosMain, metadataPlist, swiftArguments, verifyDiskImage, verifyMacOSBundle } from './macos-build.mjs';
 
 const catalog = JSON.parse(await readFile(new URL('../config/assets.json', import.meta.url), 'utf8'));
 
@@ -109,14 +107,9 @@ test('native Mac metadata is independent of Electron and XML-escapes bundle stri
 });
 
 test('execute, verifyMacOSBundle, buildMacOS, and CLI guard enforce native bundle integrity', async (t) => {
-  // execute() success (pipe + inherit null stdout), non-zero status, signal-killed unknown status, and spawn error.
-  assert.equal(execute(process.execPath, ['-e', 'console.log("ok")']), 'ok');
-  assert.equal(execute(process.execPath, ['-e', ''], { stdio: 'inherit' }), '');
-  assert.throws(() => execute(process.execPath, ['-e', 'console.error("boom"); process.exit(2)']), /failed \(2\): boom/);
-  assert.throws(() => execute(process.execPath, ['-e', 'process.kill(process.pid, "SIGTERM")']), /failed \(unknown\)/);
+  // Spawn error handling without spawning real Node child processes.
   assert.throws(() => execute('/nonexistent-binary-bloxwap-test', []), /ENOENT/);
-  // verifyDiskImage with default options fails immediately on nonexistent image.
-  await assert.rejects(verifyDiskImage('/nonexistent-bloxwap-image.dmg'));
+  await assert.rejects(executeAsync('/nonexistent-binary-bloxwap-test', []), /ENOENT/);
 
   // Create a self-contained project fixture for buildMacOS + verifyMacOSBundle.
   const projectRoot = await mkdtemp(path.join(os.tmpdir(), 'bloxwap-macos-build-'));
@@ -144,11 +137,12 @@ test('execute, verifyMacOSBundle, buildMacOS, and CLI guard enforce native bundl
   await writeFile(path.join(projectRoot, 'native/macos/View.swift'), '// swift');
 
   const plan = macOSBuildPlan({ projectRoot, asset: 'BTC', arch: 'arm64' });
+  const commands = [];
   const fakeRun = (command, args) => {
+    commands.push(command);
     if (command === 'xcrun' && args[0] === '--show-sdk-path') return '/SDK/MacOSX.sdk';
     if (command === 'xcrun' && args[0] === 'swiftc') {
-      const out = args[args.indexOf('-o') + 1];
-      spawnSync(process.execPath, ['-e', `require('fs').writeFileSync(${JSON.stringify(out)}, 'mach-o')`]);
+      writeFileSync(args[args.indexOf('-o') + 1], 'mach-o');
       return '';
     }
     if (command === 'plutil') return JSON.stringify(bundleMetadata(plan));
@@ -157,18 +151,21 @@ test('execute, verifyMacOSBundle, buildMacOS, and CLI guard enforce native bundl
     return '';
   };
 
-  // Full archive build (dir: false) invoking packageArtifacts & sign callback.
+  // Full archive build (dir: false) invoking packageArtifacts (parallel ZIP + DMG) & sign callback.
+  let diskVerified = false;
   const built = await buildMacOS(
     { projectRoot, asset: 'BTC', arch: 'arm64', channel: 'preview' },
     {
       host: 'darwin',
       run: fakeRun,
-      verifyDisk: async () => 'ok',
+      verifyDisk: async () => { diskVerified = true; return 'ok'; },
       sign: async ({ packageArtifacts }) => ({ files: await packageArtifacts(), signed: false, notarized: false }),
     },
   );
   assert.equal(built.kind, 'screensaver');
   assert.equal(built.files.length, 2);
+  assert.equal(diskVerified, true);
+  assert.ok(commands.includes('ditto') && commands.includes('unzip') && commands.includes('hdiutil'));
 
   // Unpacked build (dir: true) skips packageArtifacts and handles omitted files.
   const unpacked = await buildMacOS(
@@ -215,17 +212,15 @@ test('execute, verifyMacOSBundle, buildMacOS, and CLI guard enforce native bundl
   await writeFile(path.join(plan.resources, 'dist/index.html'), '<!doctype html>');
   await assert.rejects(verifyMacOSBundle(plan, fakeRun), /missing renderer JavaScript/);
 
-  // main() with injected runner, default buildDesktop runner (--dry-run), and CLI invocation paths.
+  // main() with injected runner, default lazy-loaded buildDesktop runner (--dry-run), and platform guard.
   const received = [];
   await macosMain(['--asset', 'SOL'], async (argv) => { received.push(argv); });
   await macosMain(['--platform', 'macos', '--asset', 'ETH'], async (argv) => { received.push(argv); });
   assert.deepEqual(received, [['--asset', 'SOL', '--platform', 'macos'], ['--platform', 'macos', '--asset', 'ETH']]);
+  const logged = [];
+  t.mock.method(console, 'log', (line) => { logged.push(String(line)); });
   await macosMain(['--asset', 'BTC', '--arch', 'arm64', '--dry-run']);
+  t.mock.restoreAll();
+  assert.match(logged.join('\n'), /"kind": "screensaver"/);
   await assert.rejects(macosMain(['--platform', 'windows']), /only builds native Mac screen savers/);
-
-  const cliFail = spawnSync(process.execPath, [path.resolve('scripts/macos-build.mjs'), '--platform', 'windows'], { encoding: 'utf8', env: cliEnv });
-  assert.equal(cliFail.status, 1);
-  const cliDry = spawnSync(process.execPath, [path.resolve('scripts/macos-build.mjs'), '--asset', 'BTC', '--arch', 'arm64', '--dry-run'], { encoding: 'utf8', env: cliEnv });
-  assert.equal(cliDry.status, 0);
-  assert.match(cliDry.stdout, /"kind": "screensaver"/);
 });

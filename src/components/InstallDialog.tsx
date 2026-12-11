@@ -31,10 +31,13 @@ function InstallIcon({ share = false }: { share?: boolean }) {
   </svg>;
 }
 
-export function InstallDialog({ onClose, prompt, onPromptUsed, asset = DEFAULT_ASSET }: { onClose: () => void; prompt: InstallPrompt | null; onPromptUsed: () => void; asset?: Asset }) {
+export function InstallDialog({ onClose, onStatus, prompt, onPromptUsed, asset = DEFAULT_ASSET }: { onClose: () => void; onStatus: (message: string) => void; prompt: InstallPrompt | null; onPromptUsed: () => void; asset?: Asset }) {
   const ref = useRef<HTMLDialogElement>(null);
+  const closeButton = useRef<HTMLButtonElement>(null);
   const [settings, setSettings] = useState<{ idleEnabled: boolean; idleMinutes: number } | null>(null);
   const [error, setError] = useState('');
+  const [status, setStatus] = useState('');
+  const [installing, setInstalling] = useState(false);
   const desktopApp = Boolean(window.screensaver);
   const platform = detectPlatform();
   const download = platform === 'macos' || platform === 'windows' || platform === 'linux' ? DESKTOP_DOWNLOADS[platform] : null;
@@ -51,13 +54,23 @@ export function InstallDialog({ onClose, prompt, onPromptUsed, asset = DEFAULT_A
   }
 
   async function installApp() {
-    if (!prompt) return;
+    if (!prompt || installing) return;
+    setInstalling(true);
     try {
       setError('');
+      setStatus('');
       await prompt.prompt();
-      await prompt.userChoice;
+      const { outcome } = await prompt.userChoice;
       onPromptUsed();
+      if (outcome === 'accepted') {
+        onStatus('Installation accepted.');
+        onClose();
+      } else {
+        setStatus('Installation dismissed. You can install later from your browser menu.');
+        closeButton.current?.focus({ preventScroll: true });
+      }
     } catch { setError('Use your browser’s install menu to add the app.'); }
+    finally { setInstalling(false); }
   }
 
   async function shareApp() {
@@ -71,15 +84,20 @@ export function InstallDialog({ onClose, prompt, onPromptUsed, asset = DEFAULT_A
     }
   }
 
-  return <dialog ref={ref} className="install-dialog" aria-labelledby="install-title" aria-describedby="install-description" onCancel={onClose} onClick={(e) => { if (e.target === ref.current) onClose(); }}>
-    <div className="dialog-top"><span className="eyebrow">Bloxwap screensaver</span><button className="icon-button" onClick={onClose} aria-label="Close installation instructions">×</button></div>
-    <h2 id="install-title">Keep {asset.name} in view.</h2>
-    <p id="install-description">Give the market a little space on your screen.</p>
+  return <dialog id="install-dialog" ref={ref} className="install-dialog" aria-labelledby="install-title" aria-describedby="install-description" onCancel={onClose} onClick={(event) => {
+    const dialog = ref.current;
+    if (!dialog || event.target !== dialog) return;
+    const bounds = dialog.getBoundingClientRect();
+    if (event.clientX < bounds.left || event.clientX > bounds.right || event.clientY < bounds.top || event.clientY > bounds.bottom) onClose();
+  }}>
+    <div className="dialog-top"><span className="eyebrow">Bloxwap screensaver</span><button ref={closeButton} type="button" className="icon-button" onClick={onClose} aria-label={desktopApp ? 'Close settings' : 'Close installation instructions'}>×</button></div>
+    <h2 id="install-title">{desktopApp ? 'Screensaver settings' : `Keep ${asset.name} in view.`}</h2>
+    <p id="install-description">{desktopApp ? 'Choose when the screensaver starts and how long your computer waits.' : 'Give the market a little space on your screen.'}</p>
     {!desktopApp && download && <>
-      <a className="install-primary" href={`${DOWNLOAD_SITE}?platform=${platform}#${asset.slug}`} target="_blank" rel="noreferrer"><InstallIcon /><span>Download for {download.name}</span></a>
+      <a className="install-primary" href={`${DOWNLOAD_SITE}?platform=${platform}#${asset.slug}`} target="_blank" rel="noreferrer"><InstallIcon /><span>View downloads for {download.name} <span aria-hidden="true">↗</span><span className="sr-only"> (opens in a new tab)</span></span></a>
       <p className="install-note">Choose the {asset.name} edition for your computer.<span>Available versions and installation details are on the download page.</span></p>
     </>}
-    {!desktopApp && !download && prompt && <button type="button" className="install-primary" onClick={() => void installApp()}><InstallIcon /><span>{platform === 'android' ? 'Install for Android' : 'Install on this device'}</span></button>}
+    {!desktopApp && !download && prompt && <button type="button" className="install-primary" disabled={installing} aria-busy={installing} onClick={() => void installApp()}><InstallIcon /><span>{installing ? 'Waiting for installation…' : platform === 'android' ? 'Install for Android' : 'Install on this device'}</span></button>}
     {!desktopApp && !download && !prompt && canShare && <>
       <button type="button" className="install-primary" onClick={() => void shareApp()}><InstallIcon share /><span>Add to Home Screen</span></button>
       <p className="install-note">Choose <strong>Add to Home Screen</strong> in the share sheet.</p>
@@ -92,6 +110,7 @@ export function InstallDialog({ onClose, prompt, onPromptUsed, asset = DEFAULT_A
       <label><span>Wait before starting</span><select value={settings.idleMinutes} onChange={(e) => void updateSettings({ ...settings, idleMinutes: Number(e.target.value) })}>{[1, 2, 5, 10, 15, 30].map((n) => <option key={n} value={n}>{n} minutes</option>)}</select></label>
       <p>The app stays in your menu bar or system tray. Move your mouse or press a key to return. Your computer’s sleep and lock settings still apply.</p>
     </div>}
+    {status && <p className="install-status" role="status">{status}</p>}
     {error && <p className="install-error" role="status">{error}</p>}
   </dialog>;
 }
