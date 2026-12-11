@@ -238,6 +238,7 @@ test('Android installation acceptance announces status and restores trigger focu
   await mockPlatform(page, 'Mozilla/5.0 (Linux; Android 15) AppleWebKit/537.36 Chrome/120 Mobile Safari/537.36', 'Linux armv8l');
   await mockMarket(page);
   await page.goto('/');
+  await expect(page.locator('main.screensaver')).toBeVisible();
   await page.evaluate(() => {
     const host = window as unknown as { __installPromptCount: number };
     host.__installPromptCount = 0;
@@ -262,6 +263,7 @@ test('Android installation dismissal keeps a useful status and dialog focus', as
   await mockPlatform(page, 'Mozilla/5.0 (Linux; Android 15) AppleWebKit/537.36 Chrome/120 Mobile Safari/537.36', 'Linux armv8l');
   await mockMarket(page);
   await page.goto('/');
+  await expect(page.locator('main.screensaver')).toBeVisible();
   await page.evaluate(() => {
     const event = new Event('beforeinstallprompt');
     Object.assign(event, {

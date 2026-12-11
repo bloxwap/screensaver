@@ -10,6 +10,7 @@ import { runMain } from './lib/cli.mjs';
 import { artifactNames, desktopOptions, nativePlatform } from './lib/desktop-config.cjs';
 
 const PROJECT_ROOT = fileURLToPath(new URL('../', import.meta.url));
+const TEST_IDLE_MINUTES = [10, 15, 30];
 
 export function parseSmokeArgs(args = []) {
   const { values } = parseArgs({
@@ -321,7 +322,7 @@ async function verifyWindows(plans, { electron, requireLive, timeoutMs }) {
           electron,
           executablePath: item.installedExe,
           options: item.options,
-          testIdleMinutes: 10 + i * 5,
+          testIdleMinutes: TEST_IDLE_MINUTES[i % TEST_IDLE_MINUTES.length],
           requireLive,
           timeoutMs,
         });
@@ -443,7 +444,7 @@ async function verifyLinux(plans, { electron, requireLive, timeoutMs }) {
             executablePath: item.installedBin,
             extraArgs: ['--disable-gpu'],
             options: item.options,
-            testIdleMinutes: 10 + i * 5,
+            testIdleMinutes: TEST_IDLE_MINUTES[i % TEST_IDLE_MINUTES.length],
             requireLive,
             timeoutMs,
           });
@@ -456,7 +457,7 @@ async function verifyLinux(plans, { electron, requireLive, timeoutMs }) {
             executablePath: item.installedBin,
             extraArgs: ['--no-sandbox', '--disable-gpu'],
             options: item.options,
-            testIdleMinutes: 10 + i * 5,
+            testIdleMinutes: TEST_IDLE_MINUTES[i % TEST_IDLE_MINUTES.length],
             requireLive,
             timeoutMs,
           });
@@ -512,7 +513,7 @@ async function verifyLinux(plans, { electron, requireLive, timeoutMs }) {
           executablePath: appRun,
           extraArgs: ['--disable-gpu'],
           options: item.options,
-          testIdleMinutes: 12 + i * 3,
+          testIdleMinutes: TEST_IDLE_MINUTES[(i + 1) % TEST_IDLE_MINUTES.length],
           requireLive,
           timeoutMs,
         });
@@ -524,7 +525,7 @@ async function verifyLinux(plans, { electron, requireLive, timeoutMs }) {
           executablePath: appRun,
           extraArgs: ['--no-sandbox', '--disable-gpu'],
           options: item.options,
-          testIdleMinutes: 12 + i * 3,
+          testIdleMinutes: TEST_IDLE_MINUTES[(i + 1) % TEST_IDLE_MINUTES.length],
           requireLive,
           timeoutMs,
         });
