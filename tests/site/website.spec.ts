@@ -211,7 +211,21 @@ for (const asset of assets) {
 
 test('installation docs support direct navigation, accessible controls, and static search', async ({ page, request, browserName }, info) => {
   await page.emulateMedia({ reducedMotion: 'reduce' });
-  await page.context().grantPermissions(browserName === 'webkit' ? ['clipboard-read'] : ['clipboard-read', 'clipboard-write']);
+  if (browserName === 'webkit') {
+    // Headless macOS runners at loginwindow lack an active NSPasteboard session for WebKit.
+    await page.addInitScript(() => {
+      let copied = '';
+      Object.defineProperty(navigator, 'clipboard', {
+        configurable: true,
+        value: {
+          writeText: async (text: string) => { copied = String(text); },
+          readText: async () => copied,
+        },
+      });
+    });
+  } else {
+    await page.context().grantPermissions(['clipboard-read', 'clipboard-write']);
+  }
   for (const width of [1440, 390]) {
     await page.setViewportSize({ width, height: 900 });
     const response = await page.goto('docs/installation/');
