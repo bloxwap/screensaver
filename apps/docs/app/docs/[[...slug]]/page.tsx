@@ -24,14 +24,14 @@ export async function generateMetadata({ params }: { params: Promise<{ slug?: st
       siteName: 'Bloxwap Screensaver',
       type: 'website',
       locale: 'en_US',
-      images: [{ url: canonical('/icon-512.png'), width: 512, height: 512, alt: 'Bloxwap Screensaver' }],
+      images: [{ url: canonical('/og.png'), width: 1200, height: 630, alt: 'Bloxwap Screensaver' }],
     },
     twitter: {
       card: 'summary_large_image',
       site: '@bloxwap',
       title: pageTitle,
       description: page.data.description,
-      images: [canonical('/icon-512.png')],
+      images: [canonical('/og.png')],
     },
   };
 }

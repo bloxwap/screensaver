@@ -30,14 +30,14 @@ export const metadata: Metadata = {
     type: 'website',
     locale: 'en_US',
     url: canonical('/'),
-    images: [{ url: canonical('/icon-512.png'), width: 512, height: 512, alt: 'Bloxwap Screensaver' }],
+    images: [{ url: canonical('/og.png'), width: 1200, height: 630, alt: 'Bloxwap Screensaver' }],
   },
   twitter: {
     card: 'summary_large_image',
     site: '@bloxwap',
     title: defaultTitle,
     description,
-    images: [canonical('/icon-512.png')],
+    images: [canonical('/og.png')],
   },
 };
 
