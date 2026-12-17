@@ -50,7 +50,7 @@ jobs:
   security:
     # Release scan on a mini, parallel with prepare/build. Skipped on PRs.
     if: github.event_name != 'pull_request'
-    uses: bloxwap/.github/.github/workflows/security-scan.yml@94a219e1d1b9c1767ccdc8b76edfc204273cb0f7 # v1.1.2
+    uses: bloxwap/.github/.github/workflows/security-scan.yml@c5218cfdc6193c34372bf94d48c9a89c0e75c9c9 # v1.2.0
     permissions:
       contents: read
     with:
@@ -98,8 +98,10 @@ jobs:
             if (process.env.GITHUB_REF_NAME !== `v${version}` || !/^\d+\.\d+\.\d+$/.test(version)) throw new Error('Stable tags must exactly match the package version');
             execFileSync('git', ['merge-base', '--is-ancestor', process.env.GITHUB_SHA, `origin/${process.env.DEFAULT_BRANCH}`]);
           }
-          // Native builds stay on GitHub-hosted runners (1 VM per OS/arch, 4 VMs total).
-          // This eliminates macOS 5-runner cap queueing while keeping each OS/arch native.
+          // Shard full-edition builds into 2 parallel groups per OS/arch:
+          // - macOS uses 4 VMs total (2 arm64 + 2 x64 <= GitHub's 5-macOS concurrency cap)
+          //   with zero queueing and cuts the slowest Intel DMG build in half.
+          // - Windows & Linux split into 2 shards (preserving BTC,SOL coexistence smoke on shard 1).
           const targets = [
             { platform: 'macos', arch: 'arm64', runner: 'macos-15' },
             { platform: 'macos', arch: 'x64', runner: 'macos-15-intel' },
@@ -107,14 +109,30 @@ jobs:
             { platform: 'linux', arch: 'x64', runner: 'ubuntu-24.04' },
           ];
           const pr = process.env.EVENT_NAME === 'pull_request';
-          const editions = pr ? assets.filter((asset) => asset.symbol === 'BTC') : assets;
-          const label = pr ? 'BTC' : 'all';
-          const targetAssets = editions.map((asset) => asset.symbol).join(',');
-          const targetSlugs = editions.map((asset) => asset.slug).join(',');
+          const groups = pr
+            ? [{ shard: 'btc', label: 'BTC', items: assets.filter((asset) => asset.symbol === 'BTC') }]
+            : (() => {
+                const half = Math.ceil(assets.length / 2);
+                const first = assets.slice(0, half);
+                const second = assets.slice(half);
+                return [
+                  { shard: '1', label: first.map((a) => a.symbol).join('+'), items: first },
+                  ...(second.length ? [{ shard: '2', label: second.map((a) => a.symbol).join('+'), items: second }] : []),
+                ];
+              })();
+          const include = targets.flatMap((target) =>
+            groups.map((group) => ({
+              shard: group.shard,
+              label: group.label,
+              assets: group.items.map((a) => a.symbol).join(','),
+              slugs: group.items.map((a) => a.slug).join(','),
+              ...target,
+            })),
+          );
           const tag = stable ? process.env.GITHUB_REF_NAME : `preview-v${version}-${process.env.GITHUB_SHA.slice(0, 7)}-${process.env.GITHUB_RUN_ID}-${process.env.GITHUB_RUN_ATTEMPT}`;
           const publish = !pr && (process.env.EVENT_NAME === 'push' || process.env.INPUT_PUBLISH === 'true');
           const output = {
-            matrix: JSON.stringify({ include: targets.map((target) => ({ label, assets: targetAssets, slugs: targetSlugs, ...target })) }),
+            matrix: JSON.stringify({ include }),
             channel: stable ? 'stable' : 'preview',
             tag,
             publish: String(publish),
@@ -125,7 +143,14 @@ jobs:
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
         with:
           bun-version: '1.4.2'
-          no-cache: true
+          no-cache: ${{ runner.environment != 'github-hosted' }}
+      - uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        if: runner.environment == 'github-hosted'
+        with:
+          path: ~/.bun/install/cache
+          key: screensaver-bun-${{ runner.os }}-${{ hashFiles('bun.lock') }}
+          restore-keys: |
+            screensaver-bun-${{ runner.os }}-
       - run: bun install --frozen-lockfile
       - name: Build shared renderer and run unit tests
         shell: bash
@@ -187,7 +212,25 @@ jobs:
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
         with:
           bun-version: '1.4.2'
-          no-cache: true
+          no-cache: ${{ runner.environment != 'github-hosted' }}
+      - name: Cache Bun and Electron downloads (GitHub-hosted)
+        if: runner.environment == 'github-hosted'
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        with:
+          path: |
+            ~/.bun/install/cache
+            ~/.cache/electron
+            ~/.cache/electron-builder
+            ~/AppData/Local/electron/Cache
+            ~/AppData/Local/electron-builder/Cache
+          key: screensaver-build-${{ runner.os }}-${{ matrix.arch }}-${{ hashFiles('bun.lock') }}
+          restore-keys: |
+            screensaver-build-${{ runner.os }}-${{ matrix.arch }}-
+      - name: Exclude workspace and Electron caches from Windows Defender
+        if: matrix.platform == 'windows'
+        shell: pwsh
+        run: |
+          Add-MpPreference -ExclusionPath "$env:GITHUB_WORKSPACE", "$env:RUNNER_TEMP", "$env:LOCALAPPDATA\electron", "$env:LOCALAPPDATA\electron-builder" -ErrorAction SilentlyContinue
       - run: bun install --frozen-lockfile
       - name: Check the native Mac build toolchain
         if: matrix.platform == 'macos'
@@ -240,32 +283,28 @@ jobs:
         if: matrix.platform == 'macos'
         timeout-minutes: 5
         env:
-          SMOKE_LOG: ${{ runner.temp }}/native-smoke-${{ matrix.arch }}.log
+          SMOKE_LOG: ${{ runner.temp }}/native-smoke-${{ matrix.arch }}-${{ matrix.shard }}.log
         run: |
           set -o pipefail
-          node scripts/macos-smoke.mjs --asset "$SMOKE_ASSET" --arch "$TARGET_ARCH" 2>&1 | tee "$SMOKE_LOG"
+          node scripts/macos-smoke.mjs --asset "$TARGET_ASSETS" --arch "$TARGET_ARCH" 2>&1 | tee "$SMOKE_LOG"
       - name: Verify fresh-user Windows install, coexistence, tray, idle, and uninstall
         if: matrix.platform == 'windows'
         timeout-minutes: 8
         env:
-          SMOKE_LOG: ${{ runner.temp }}/desktop-smoke-windows-${{ matrix.arch }}.log
+          SMOKE_LOG: ${{ runner.temp }}/desktop-smoke-windows-${{ matrix.arch }}-${{ matrix.shard }}.log
         run: |
           set -o pipefail
-          smoke_assets="BTC"
-          if [ "$SMOKE_ASSET" = all ]; then smoke_assets="BTC,SOL"; fi
-          node scripts/desktop-smoke.mjs --platform windows --arch "$TARGET_ARCH" --assets "$smoke_assets" --require-live 2>&1 | tee "$SMOKE_LOG"
+          node scripts/desktop-smoke.mjs --platform windows --arch "$TARGET_ARCH" --assets "$TARGET_ASSETS" --require-live 2>&1 | tee "$SMOKE_LOG"
       - name: Verify fresh-user Linux DEB/AppImage install, coexistence, idle, and uninstall
         if: matrix.platform == 'linux'
         timeout-minutes: 8
         env:
-          SMOKE_LOG: ${{ runner.temp }}/desktop-smoke-linux-${{ matrix.arch }}.log
+          SMOKE_LOG: ${{ runner.temp }}/desktop-smoke-linux-${{ matrix.arch }}-${{ matrix.shard }}.log
         run: |
           set -o pipefail
           sudo apt-get update -qq
           sudo apt-get install -y --no-install-recommends xvfb openbox dbus-x11 libayatana-appindicator3-1
-          smoke_assets="BTC"
-          if [ "$SMOKE_ASSET" = all ]; then smoke_assets="BTC,SOL"; fi
-          export DESKTOP_SMOKE_ASSETS="$smoke_assets"
+          export DESKTOP_SMOKE_ASSETS="$TARGET_ASSETS"
           dbus-run-session -- xvfb-run -a -s "-screen 0 1920x1080x24" bash -c '
             set -euo pipefail
             openbox --sm-disable &
@@ -297,9 +336,9 @@ jobs:
         if: always() && matrix.platform == 'macos'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: native-smoke-${{ matrix.arch }}
+          name: native-smoke-${{ matrix.arch }}-${{ matrix.shard }}
           path: |
-            ${{ runner.temp }}/native-smoke-${{ matrix.arch }}.log
+            ${{ runner.temp }}/native-smoke-${{ matrix.arch }}-${{ matrix.shard }}.log
             ${{ runner.temp }}/native-resources-${{ matrix.arch }}.log
             test-results/native-macos/**/report.json
           if-no-files-found: ignore
@@ -308,15 +347,15 @@ jobs:
         if: always() && matrix.platform != 'macos'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: desktop-smoke-${{ matrix.platform }}-${{ matrix.arch }}
+          name: desktop-smoke-${{ matrix.platform }}-${{ matrix.arch }}-${{ matrix.shard }}
           path: |
-            ${{ runner.temp }}/desktop-smoke-${{ matrix.platform }}-${{ matrix.arch }}.log
+            ${{ runner.temp }}/desktop-smoke-${{ matrix.platform }}-${{ matrix.arch }}-${{ matrix.shard }}.log
             test-results/desktop-smoke/**
           if-no-files-found: ignore
           retention-days: 14
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: desktop-${{ matrix.platform }}-${{ matrix.arch }}
+          name: desktop-${{ matrix.platform }}-${{ matrix.arch }}-${{ matrix.shard }}
           path: |
             release/*-${{ matrix.platform }}-${{ matrix.arch }}/*.dmg
             release/*-${{ matrix.platform }}-${{ matrix.arch }}/*.zip
