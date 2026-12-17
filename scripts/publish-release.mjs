@@ -1,6 +1,8 @@
 import { readFile, readdir, writeFile } from 'node:fs/promises';
 import { basename, join, resolve } from 'node:path';
-import { execFileSync } from 'node:child_process';
+import { execFile, execFileSync } from 'node:child_process';
+import { promisify } from 'node:util';
+const execFileAsync = promisify(execFile);
 import { parseArgs } from 'node:util';
 import { REPOSITORY, releaseNotes, releaseResumeState, sha256File, validateManifest, verifyReleaseAssets } from './lib/releases.mjs';
 import { fetchReleaseManifest } from './fetch-release.mjs';
@@ -50,9 +52,18 @@ const pendingUploads = (await Promise.all(files.map(async (file) => {
   }
   return file;
 }))).filter(Boolean);
-const UPLOAD_BATCH_SIZE = 10;
+const UPLOAD_BATCH_SIZE = 4;
+const UPLOAD_CONCURRENCY = 4;
+const batches = [];
 for (let index = 0; index < pendingUploads.length; index += UPLOAD_BATCH_SIZE) {
-  gh('release', 'upload', manifest.tag, ...pendingUploads.slice(index, index + UPLOAD_BATCH_SIZE), '--repo', REPOSITORY);
+  batches.push(pendingUploads.slice(index, index + UPLOAD_BATCH_SIZE));
+}
+for (let index = 0; index < batches.length; index += UPLOAD_CONCURRENCY) {
+  await Promise.all(
+    batches.slice(index, index + UPLOAD_CONCURRENCY).map((batch) =>
+      execFileAsync('gh', ['release', 'upload', manifest.tag, ...batch, '--repo', REPOSITORY], { encoding: 'utf8' }),
+    ),
+  );
 }
 // Retrying an incomplete matching draft can regenerate metadata; public assets are never overwritten.
 gh('release', 'upload', manifest.tag, resolve(values.metadata, 'release-manifest.json'), resolve(values.metadata, 'SHA256SUMS'), '--repo', REPOSITORY, '--clobber');
