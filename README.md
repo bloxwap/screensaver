@@ -29,7 +29,7 @@ Archived macOS downloads labeled **App** are older `0.1.x` desktop apps, not nat
 
 ## Release status
 
-`0.2.0` is a public unsigned preview; operating systems may show publisher warnings or block installation. Stable macOS and Windows releases require signing and verification. See [GitHub Releases](https://github.com/bloxwap/screensaver/releases) and the [release guide](RELEASE.md).
+`0.2.1` is a public unsigned preview; operating systems may show publisher warnings or block installation. Stable macOS and Windows releases require signing and verification. See [GitHub Releases](https://github.com/bloxwap/screensaver/releases) and the [release guide](RELEASE.md).
 
 macOS 13 is the native build target, not certification of every system version. Standalone native-bundle checks do not establish sustained rendering in System Settings or the `legacyScreenSaver` host; that verification remains open. See the [macOS host compatibility note](https://bloxwap.github.io/screensaver/docs/troubleshooting/#macos-host-compatibility).
 

@@ -78,6 +78,7 @@ test('Windows preview and stable configuration have explicit signing policies', 
   const stable = desktopConfig({ ...input, channel: 'stable' }, {});
   assert.equal(stable.win.forceCodeSigning, true);
   assert.deepEqual(stable.win.signtoolOptions.signingHashAlgorithms, ['sha256']);
+  assert.equal(stable.win.signtoolOptions.rfc3161TimeStampServer, 'https://timestamp.digicert.com');
 });
 
 async function fixture(t) {

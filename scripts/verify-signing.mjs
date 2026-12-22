@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { runMain } from './lib/cli.mjs';
-import { parseSigningArgs, SIGNING_CHANNELS, signingPlatform } from './signing-preflight.mjs';
+import { parseSigningArgs, SIGNING_CHANNELS, signingPlatform, stripSigningSecrets } from './signing-preflight.mjs';
 import { macOSBuildPlan, verifyMacOSBundle } from './macos-build.mjs';
 
 const FORMATS = { macos: ['dmg', 'zip'], windows: ['exe'], linux: ['AppImage', 'deb'] };
@@ -31,7 +31,8 @@ export async function sha256File(file) {
 }
 
 export function execute(command, args, options = {}) {
-  const result = spawnSync(command, args, { encoding: 'utf8', timeout: 120_000, maxBuffer: 2 * 1024 * 1024, ...options });
+  const env = stripSigningSecrets(options.env ?? process.env);
+  const result = spawnSync(command, args, { encoding: 'utf8', timeout: 120_000, maxBuffer: 2 * 1024 * 1024, ...options, env });
   if (result.error || result.status !== 0) {
     // Commands only receive artifact paths; signing credentials are never arguments.
     throw new Error(`${command} verification failed (${result.status ?? result.error?.code ?? 'unknown'}). ${String(result.stderr || '').trim().slice(0, 1_000)}`);
@@ -52,7 +53,7 @@ export function assertAuthenticodeSignature(value) {
 async function verifyWindowsFile(file, run) {
   // Supply the path through the environment rather than interpolate it into PowerShell.
   const script = "$ErrorActionPreference='Stop'; $signature = Get-AuthenticodeSignature -LiteralPath $env:SCREENSAVER_VERIFY_FILE; @{status=$signature.Status.ToString();hasSigner=($null -ne $signature.SignerCertificate);hasTimestamp=($null -ne $signature.TimeStamperCertificate)} | ConvertTo-Json -Compress";
-  const result = run('powershell.exe', ['-NoLogo', '-NoProfile', '-NonInteractive', '-Command', script], { env: { ...process.env, SCREENSAVER_VERIFY_FILE: file } });
+  const result = run('powershell.exe', ['-NoLogo', '-NoProfile', '-NonInteractive', '-Command', script], { env: { ...stripSigningSecrets(process.env), SCREENSAVER_VERIFY_FILE: file } });
   let value;
   try { value = JSON.parse(result.stdout.replace(/^\uFEFF/, '').trim()); } catch { throw new Error('Windows signature verifier did not return valid JSON.'); }
   assertAuthenticodeSignature(value);

@@ -217,12 +217,28 @@ test('public release recovery cannot upgrade legacy app metadata into native scr
   assert.throws(() => releaseResumeState(legacy, published, { sourceSha, tagCommitSha: sourceSha }), /requires its published manifest/);
 });
 
-test('site refresh prefers stable over newer preview, and accepts preview before first stable release', async () => {
+test('site refresh prefers stable over newer preview, paginates releases, and accepts preview before first stable release', async () => {
   const stable = manifest('stable');
   const preview = manifest(); preview.publishedAt = '2026-10-25T00:00:00Z';
   assert.equal((await fetchCurrentRelease({ fetchImpl: mockFetch([preview, stable]) })).tag, stable.tag);
   assert.equal((await fetchCurrentRelease({ fetchImpl: mockFetch([preview]) })).tag, preview.tag);
   assert.equal(await fetchCurrentRelease({ fetchImpl: mockFetch([]) }), null);
+
+  // Stable release on page 2 is still selected over newer previews on page 1, while untrusted Link origins are ignored.
+  const paginatedFetch = async (url) => {
+    if (url.endsWith('/releases?per_page=100')) {
+      return new Response(JSON.stringify([release(preview)]), {
+        headers: { link: '<https://api.github.com/repos/bloxwap/screensaver/releases?per_page=100&page=2>; rel="next"' },
+      });
+    }
+    if (url.endsWith('/releases?per_page=100&page=2')) {
+      return new Response(JSON.stringify([release(stable)]), {
+        headers: { link: '<https://evil.example/repos/bloxwap/screensaver/releases?page=3>; rel="next", <not-a-url>; rel="next"' },
+      });
+    }
+    return mockFetch([preview, stable])(url);
+  };
+  assert.equal((await fetchCurrentRelease({ fetchImpl: paginatedFetch })).tag, stable.tag);
 });
 
 test('fetch preserves legacy Mac application meaning and adopts native kind only from the published manifest', async () => {

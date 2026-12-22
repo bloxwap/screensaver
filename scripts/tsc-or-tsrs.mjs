@@ -6,25 +6,26 @@
 // Zero dependencies. Mirrors bloxwap/sfx's packages/sfx/scripts/tsc-or-tsrs.mjs: arguments pass
 // through unchanged. Used by the root build and the apps/docs check.
 import { spawnSync } from 'node:child_process';
-import { createRequire } from 'node:module';
-import { dirname, join } from 'node:path';
-import { pathToFileURL } from 'node:url';
+import * as fs from 'node:fs';
+import * as module from 'node:module';
+import * as path from 'node:path';
+import * as url from 'node:url';
 
-const require = createRequire(join(process.cwd(), 'package.json'));
+const require = module.createRequire(path.join(process.cwd(), 'package.json'));
 const args = process.argv.slice(2);
 
 function bin(pkg, name) {
   const manifest = require.resolve(`${pkg}/package.json`);
   const { bin } = require(manifest);
-  return join(dirname(manifest), typeof bin === 'string' ? bin : bin[name]);
+  return path.join(path.dirname(manifest), typeof bin === 'string' ? bin : bin[name]);
 }
 
 async function tsrsEntry() {
   const entry = bin('tsrs', 'tsrs');
   // tsrs's own resolver (platform package, glibc/musl detection, TSRS_BINARY) throws when this
   // platform has no binary installed.
-  const { default: getExePath } = await import(pathToFileURL(join(dirname(entry), '..', 'lib', 'getExePath.js')).href);
-  getExePath();
+  const { default: getExePath } = await import(url.pathToFileURL(path.join(path.dirname(entry), '..', 'lib', 'getExePath.js')).href);
+  getExePath({ fs, module, path, url });
   return entry;
 }
 

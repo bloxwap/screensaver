@@ -38,8 +38,7 @@ on:
         type: boolean
         default: true
 
-permissions:
-  contents: read
+permissions: {}
 
 concurrency:
   group: desktop-${{ github.event.pull_request.number || github.ref }}
@@ -65,6 +64,8 @@ jobs:
     if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
     runs-on: ubuntu-24.04
     timeout-minutes: 10
+    permissions:
+      contents: read
     outputs:
       matrix: ${{ steps.plan.outputs.matrix }}
       channel: ${{ steps.plan.outputs.channel }}
@@ -142,15 +143,8 @@ jobs:
           NODE
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
         with:
-          bun-version: '1.4.2'
-          no-cache: ${{ runner.environment != 'github-hosted' }}
-      - uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
-        if: runner.environment == 'github-hosted'
-        with:
-          path: ~/.bun/install/cache
-          key: screensaver-bun-${{ runner.os }}-${{ hashFiles('bun.lock') }}
-          restore-keys: |
-            screensaver-bun-${{ runner.os }}-
+          bun-version: '1.4.4'
+          no-cache: true
       - run: bun install --frozen-lockfile
       - name: Build shared renderer and run unit tests
         shell: bash
@@ -170,10 +164,14 @@ jobs:
           retention-days: 1
 
   build:
-    needs: prepare
+    needs: [prepare, security]
+    # Gate signing, notarization, and public artifact upload on the release security scan for all non-PR events.
+    if: ${{ always() && needs.prepare.result == 'success' && (github.event_name == 'pull_request' || needs.security.result == 'success') }}
     name: ${{ matrix.label }} · ${{ matrix.platform }} · ${{ matrix.arch }}
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 45
+    permissions:
+      contents: read
     environment: ${{ needs.prepare.outputs.channel == 'stable' && 'desktop-release' || 'desktop-preview' }}
     strategy:
       fail-fast: false
@@ -189,14 +187,6 @@ jobs:
       SMOKE_ASSET: ${{ matrix.label }}
       SCREENSAVER_RELEASE_CHANNEL: ${{ needs.prepare.outputs.channel }}
       CSC_IDENTITY_AUTO_DISCOVERY: ${{ needs.prepare.outputs.channel == 'stable' && 'true' || 'false' }}
-      # Pull requests and unsigned preview builds never receive signing credentials.
-      CSC_LINK: ${{ needs.prepare.outputs.channel == 'stable' && secrets.CSC_LINK || '' }}
-      CSC_KEY_PASSWORD: ${{ needs.prepare.outputs.channel == 'stable' && secrets.CSC_KEY_PASSWORD || '' }}
-      WIN_CSC_LINK: ${{ needs.prepare.outputs.channel == 'stable' && secrets.WIN_CSC_LINK || '' }}
-      WIN_CSC_KEY_PASSWORD: ${{ needs.prepare.outputs.channel == 'stable' && secrets.WIN_CSC_KEY_PASSWORD || '' }}
-      APPLE_ID: ${{ needs.prepare.outputs.channel == 'stable' && secrets.APPLE_ID || '' }}
-      APPLE_APP_SPECIFIC_PASSWORD: ${{ needs.prepare.outputs.channel == 'stable' && secrets.APPLE_APP_SPECIFIC_PASSWORD || '' }}
-      APPLE_TEAM_ID: ${{ needs.prepare.outputs.channel == 'stable' && secrets.APPLE_TEAM_ID || '' }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -211,21 +201,8 @@ jobs:
           package-manager-cache: false
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
         with:
-          bun-version: '1.4.2'
-          no-cache: ${{ runner.environment != 'github-hosted' }}
-      - name: Cache Bun and Electron downloads (GitHub-hosted)
-        if: runner.environment == 'github-hosted'
-        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
-        with:
-          path: |
-            ~/.bun/install/cache
-            ~/.cache/electron
-            ~/.cache/electron-builder
-            ~/AppData/Local/electron/Cache
-            ~/AppData/Local/electron-builder/Cache
-          key: screensaver-build-${{ runner.os }}-${{ matrix.arch }}-${{ hashFiles('bun.lock') }}
-          restore-keys: |
-            screensaver-build-${{ runner.os }}-${{ matrix.arch }}-
+          bun-version: '1.4.4'
+          no-cache: true
       - name: Exclude workspace and Electron caches from Windows Defender
         if: matrix.platform == 'windows'
         shell: pwsh
@@ -241,6 +218,15 @@ jobs:
           xcrun --find swiftc
           xcrun --sdk macosx --show-sdk-version
       - name: Check distribution prerequisites
+        env:
+          # Scope signing credentials strictly to stable builds and the owning OS platform.
+          CSC_LINK: ${{ needs.prepare.outputs.channel == 'stable' && matrix.platform == 'macos' && secrets.CSC_LINK || '' }}
+          CSC_KEY_PASSWORD: ${{ needs.prepare.outputs.channel == 'stable' && matrix.platform == 'macos' && secrets.CSC_KEY_PASSWORD || '' }}
+          APPLE_ID: ${{ needs.prepare.outputs.channel == 'stable' && matrix.platform == 'macos' && secrets.APPLE_ID || '' }}
+          APPLE_APP_SPECIFIC_PASSWORD: ${{ needs.prepare.outputs.channel == 'stable' && matrix.platform == 'macos' && secrets.APPLE_APP_SPECIFIC_PASSWORD || '' }}
+          APPLE_TEAM_ID: ${{ needs.prepare.outputs.channel == 'stable' && matrix.platform == 'macos' && secrets.APPLE_TEAM_ID || '' }}
+          WIN_CSC_LINK: ${{ needs.prepare.outputs.channel == 'stable' && matrix.platform == 'windows' && secrets.WIN_CSC_LINK || '' }}
+          WIN_CSC_KEY_PASSWORD: ${{ needs.prepare.outputs.channel == 'stable' && matrix.platform == 'windows' && secrets.WIN_CSC_KEY_PASSWORD || '' }}
         run: node scripts/signing-preflight.mjs --platform "$TARGET_PLATFORM" --channel "$SCREENSAVER_RELEASE_CHANNEL"
       - name: Test native Mac bundle resources
         if: matrix.platform == 'macos'
@@ -257,6 +243,15 @@ jobs:
             -o "$RUNNER_TEMP/BloxwapNativeResourceTests"
           "$RUNNER_TEMP/BloxwapNativeResourceTests" 2>&1 | tee "$RESOURCE_LOG"
       - name: Build edition installers
+        env:
+          # Signing and notarization secrets are exposed only here, and never on Linux or preview builds.
+          CSC_LINK: ${{ needs.prepare.outputs.channel == 'stable' && matrix.platform == 'macos' && secrets.CSC_LINK || '' }}
+          CSC_KEY_PASSWORD: ${{ needs.prepare.outputs.channel == 'stable' && matrix.platform == 'macos' && secrets.CSC_KEY_PASSWORD || '' }}
+          APPLE_ID: ${{ needs.prepare.outputs.channel == 'stable' && matrix.platform == 'macos' && secrets.APPLE_ID || '' }}
+          APPLE_APP_SPECIFIC_PASSWORD: ${{ needs.prepare.outputs.channel == 'stable' && matrix.platform == 'macos' && secrets.APPLE_APP_SPECIFIC_PASSWORD || '' }}
+          APPLE_TEAM_ID: ${{ needs.prepare.outputs.channel == 'stable' && matrix.platform == 'macos' && secrets.APPLE_TEAM_ID || '' }}
+          WIN_CSC_LINK: ${{ needs.prepare.outputs.channel == 'stable' && matrix.platform == 'windows' && secrets.WIN_CSC_LINK || '' }}
+          WIN_CSC_KEY_PASSWORD: ${{ needs.prepare.outputs.channel == 'stable' && matrix.platform == 'windows' && secrets.WIN_CSC_KEY_PASSWORD || '' }}
         run: |
           IFS=',' read -r -a assets <<< "$TARGET_ASSETS"
           if [ "$SCREENSAVER_RELEASE_CHANNEL" = stable ] || [ "$TARGET_PLATFORM" = macos ] || [ "${#assets[@]}" -eq 1 ]; then
@@ -305,14 +300,15 @@ jobs:
           sudo apt-get update -qq
           sudo apt-get install -y --no-install-recommends xvfb openbox dbus-x11 libayatana-appindicator3-1
           export DESKTOP_SMOKE_ASSETS="$TARGET_ASSETS"
-          dbus-run-session -- xvfb-run -a -s "-screen 0 1920x1080x24" bash -c '
-            set -euo pipefail
-            openbox --sm-disable &
-            wm_pid=$!
-            trap "kill $wm_pid 2>/dev/null || true" EXIT
-            sleep 1
-            node scripts/desktop-smoke.mjs --platform linux --arch "$TARGET_ARCH" --assets "$DESKTOP_SMOKE_ASSETS" --require-live
-          ' 2>&1 | tee "$SMOKE_LOG"
+          cat <<'EOF' > "$RUNNER_TEMP/linux-smoke.sh"
+          set -euo pipefail
+          openbox --sm-disable &
+          wm_pid=$!
+          trap 'kill "$wm_pid" 2>/dev/null || true' EXIT
+          sleep 1
+          node scripts/desktop-smoke.mjs --platform linux --arch "$TARGET_ARCH" --assets "$DESKTOP_SMOKE_ASSETS" --require-live
+          EOF
+          dbus-run-session -- xvfb-run -a -s "-screen 0 1920x1080x24" bash "$RUNNER_TEMP/linux-smoke.sh" 2>&1 | tee "$SMOKE_LOG"
       - name: Verify packaged distribution status
         run: |
           IFS=',' read -r -a slugs <<< "$TARGET_SLUGS"
@@ -375,12 +371,10 @@ jobs:
     environment: ${{ needs.prepare.outputs.channel == 'stable' && 'desktop-release' || 'desktop-preview' }}
     permissions:
       contents: write
-      actions: write
     env:
       GH_TOKEN: ${{ github.token }}
       RELEASE_TAG: ${{ needs.prepare.outputs.tag }}
       RELEASE_CHANNEL: ${{ needs.prepare.outputs.channel }}
-      DOCS_REF: ${{ needs.prepare.outputs.docs_ref }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -400,9 +394,21 @@ jobs:
         run: node scripts/publish-release.mjs --directory release --metadata release-metadata --target "$GITHUB_SHA"
       - name: Verify public release metadata
         run: node scripts/fetch-release.mjs --tag "$RELEASE_TAG" --output release-metadata/public-manifest.json
+
+  refresh-docs:
+    needs: [prepare, publish]
+    if: needs.prepare.outputs.publish == 'true' && needs.prepare.outputs.channel == 'stable' && github.event_name != 'pull_request'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      actions: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      RELEASE_TAG: ${{ needs.prepare.outputs.tag }}
+      DOCS_REF: ${{ needs.prepare.outputs.docs_ref }}
+    steps:
       - name: Refresh the download website
         # GITHUB_TOKEN release events do not start another workflow; dispatch explicitly on stable tags.
         # Pushes to main already trigger docs.yml directly, and a new preview never replaces a stable selection.
-        if: needs.prepare.outputs.channel == 'stable'
         shell: bash
         run: gh workflow run docs.yml --repo "$GITHUB_REPOSITORY" --ref "$DOCS_REF" -f release_tag="$RELEASE_TAG"

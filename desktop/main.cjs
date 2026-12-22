@@ -3,7 +3,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const { pathToFileURL } = require('node:url');
 const { DEFAULT_SETTINGS, validateSettings, idleAction } = require('./idle.cjs');
-const { loadEdition, editionIdentity, editionQuery, isEditionPage } = require('./edition.cjs');
+const { loadEdition, editionIdentity, editionQuery, isEditionPage, allowedExternalUrl } = require('./edition.cjs');
 
 const edition = loadEdition({ isPackaged: app.isPackaged, desktopDirectory: __dirname });
 const identity = editionIdentity(edition, app.getPath('appData'));
@@ -17,7 +17,6 @@ if (process.platform === 'win32') app.setAppUserModelId(identity.appId);
 
 const index = path.join(__dirname, '../dist/index.html');
 const pageURL = pathToFileURL(index).href;
-const allowedOrigins = new Set(['https://bloxwap.app', 'https://github.com', 'https://bloxwap.github.io']);
 let settings = { ...DEFAULT_SETTINGS };
 let mainWindow = null;
 let tray = null;
@@ -32,10 +31,8 @@ function settingsFile() { return path.join(app.getPath('userData'), 'preferences
 function trusted(event) { return Boolean(event.senderFrame) && event.senderFrame === event.sender.mainFrame && isEditionPage(event.senderFrame.url, pageURL, edition); }
 
 function openExternal(url) {
-  try {
-    const parsed = new URL(url);
-    if (allowedOrigins.has(parsed.origin)) void shell.openExternal(parsed.href);
-  } catch { /* Ignore malformed navigation. */ }
+  const safe = allowedExternalUrl(url);
+  if (safe) void shell.openExternal(safe);
 }
 
 function makeWindow(options = {}) {
@@ -50,6 +47,8 @@ function makeWindow(options = {}) {
   window.webContents.on('will-navigate', (event, url) => {
     if (!isEditionPage(url, pageURL, edition)) { event.preventDefault(); openExternal(url); }
   });
+  window.webContents.on('will-frame-navigate', (event) => { event.preventDefault(); });
+  window.webContents.on('will-attach-webview', (event) => { event.preventDefault(); });
   return window;
 }
 
@@ -117,8 +116,13 @@ else {
   app.on('second-instance', showMain);
   app.whenReady().then(() => {
     try { settings = validateSettings(JSON.parse(fs.readFileSync(settingsFile(), 'utf8'))); } catch { /* First launch uses defaults. */ }
-    session.defaultSession.setPermissionRequestHandler((contents, permission, callback) => {
-      callback(permission === 'screen-wake-lock' && isEditionPage(contents.getURL(), pageURL, edition));
+    session.defaultSession.setPermissionRequestHandler((contents, permission, callback, details) => {
+      const requestingUrl = details?.requestingUrl;
+      callback(
+        permission === 'screen-wake-lock'
+        && isEditionPage(contents.getURL(), pageURL, edition)
+        && (!requestingUrl || isEditionPage(requestingUrl, pageURL, edition)),
+      );
     });
     session.defaultSession.setPermissionCheckHandler((contents, permission) => permission === 'screen-wake-lock' && Boolean(contents) && isEditionPage(contents.getURL(), pageURL, edition));
     try {

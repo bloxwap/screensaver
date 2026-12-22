@@ -15,7 +15,7 @@ if (!values.target || !/^[a-f0-9]{40}$/.test(values.target)) throw new Error('--
 const manifest = validateManifest(JSON.parse(await readFile(resolve(values.metadata, 'release-manifest.json'), 'utf8')), { requireCurrentKinds: true });
 if (manifest.channel === 'unreleased') throw new Error('Cannot publish an empty release');
 const gh = (...args) => execFileSync('gh', args, { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }).trim();
-const allReleases = JSON.parse(gh('api', `repos/${REPOSITORY}/releases?per_page=100`));
+const allReleases = JSON.parse(gh('api', '--paginate', '--slurp', `repos/${REPOSITORY}/releases?per_page=100`)).flat();
 const existing = allReleases.find((release) => release.tag_name === manifest.tag);
 const tagCommitSha = existing && !existing.draft
   ? gh('api', `repos/${REPOSITORY}/commits/${encodeURIComponent(manifest.tag)}`, '--jq', '.sha')

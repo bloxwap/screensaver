@@ -31,13 +31,35 @@ export async function fetchReleaseManifest(release, { fetchImpl = fetch } = {}) 
   return normalizeManifest(manifest);
 }
 
+function nextReleasesPage(linkHeader) {
+  if (!linkHeader) return null;
+  for (const part of linkHeader.split(',')) {
+    const match = part.match(/<([^>]+)>\s*;\s*rel="next"/i);
+    if (!match) continue;
+    try {
+      const parsed = new URL(match[1]);
+      if (parsed.protocol === 'https:' && parsed.origin === 'https://api.github.com' && parsed.pathname === `/repos/${REPOSITORY}/releases`) {
+        return parsed.href;
+      }
+    } catch { /* Ignore malformed pagination link. */ }
+  }
+  return null;
+}
+
 export async function fetchCurrentRelease({ tag, fetchImpl = fetch, log = console.warn } = {}) {
   if (tag) {
     const release = await (await response(`${API}/releases/tags/${encodeURIComponent(tag)}`, { api: true, fetchImpl })).json();
     return fetchReleaseManifest(release, { fetchImpl });
   }
-  const releases = await (await response(`${API}/releases?per_page=100`, { api: true, fetchImpl })).json();
-  if (!Array.isArray(releases)) throw new Error('Invalid GitHub releases response');
+  const releases = [];
+  let nextUrl = `${API}/releases?per_page=100`;
+  for (let page = 0; nextUrl && page < 20; page++) {
+    const res = await response(nextUrl, { api: true, fetchImpl });
+    const items = await res.json();
+    if (!Array.isArray(items)) throw new Error('Invalid GitHub releases response');
+    releases.push(...items);
+    nextUrl = nextReleasesPage(res.headers.get('link'));
+  }
   const candidates = releases.filter((release) => !release.draft).sort((a, b) => Number(a.prerelease) - Number(b.prerelease) || Date.parse(b.published_at) - Date.parse(a.published_at));
   for (const release of candidates) {
     try { return await fetchReleaseManifest(release, { fetchImpl }); }
