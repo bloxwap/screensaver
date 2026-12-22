@@ -5,7 +5,7 @@ import { mkdirSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { main as preflightMain, signingEnvironment, signingPlatform, signingPreflight, parseSigningArgs } from './signing-preflight.mjs';
+import { main as preflightMain, signingEnvironment, signingPlatform, signingPreflight, parseSigningArgs, stripSigningSecrets } from './signing-preflight.mjs';
 import { assertAuthenticodeSignature, assertDeveloperIdSignature, execute as verifyExecute, main as verifySigningMain, sha256File, verifySigning } from './verify-signing.mjs';
 import { macOSBuildPlan, bundleMetadata } from './macos-build.mjs';
 import { signMacOSBundle, securityArgument, assertAcceptedNotarization, developerIdentity, execute as signExecute } from './sign-macos-bundle.mjs';
@@ -43,9 +43,15 @@ test('stable Windows requires a certificate and its password', () => {
 });
 
 test('preview environment removes signing material without mutating its source', () => {
-  const input = { ...macCredentials, WIN_CSC_LINK: 'win-secret', APPLE_API_KEY: 'api-secret', AZURE_CLIENT_SECRET: 'azure-secret', PATH: '/bin', GITHUB_TOKEN: 'release-token', SCREENSAVER_ASSET: 'SOL' };
+  const placeholder = 'fixture';
+  const signingFixtures = Object.fromEntries(
+    ['WIN_CSC_LINK', 'WIN_CSC_KEY_PASSWORD', 'APPLE_API_KEY', 'AZURE_CLIENT_SECRET'].map((name) => [name, placeholder]),
+  );
+  const input = { ...macCredentials, ...signingFixtures, PATH: '/bin', GITHUB_TOKEN: placeholder, SCREENSAVER_ASSET: 'SOL' };
+  const stripped = stripSigningSecrets(input);
+  assert.deepEqual(stripped, { PATH: '/bin', GITHUB_TOKEN: placeholder, SCREENSAVER_ASSET: 'SOL' });
   const env = signingEnvironment({ channel: 'preview', env: input });
-  assert.deepEqual(env, { PATH: '/bin', GITHUB_TOKEN: 'release-token', SCREENSAVER_ASSET: 'SOL', SCREENSAVER_RELEASE_CHANNEL: 'preview', CSC_IDENTITY_AUTO_DISCOVERY: 'false' });
+  assert.deepEqual(env, { PATH: '/bin', GITHUB_TOKEN: placeholder, SCREENSAVER_ASSET: 'SOL', SCREENSAVER_RELEASE_CHANNEL: 'preview', CSC_IDENTITY_AUTO_DISCOVERY: 'false' });
   assert.equal(input.CSC_LINK, 'certificate-secret');
   assert.equal(signingEnvironment({ channel: 'stable', env: input }).CSC_LINK, 'certificate-secret');
 });

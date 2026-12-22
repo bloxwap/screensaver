@@ -3,6 +3,7 @@ import { spawn } from 'node:child_process';
 import { resolve, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
+import { stripSigningSecrets } from './signing-preflight.mjs';
 
 const root = fileURLToPath(new URL('../', import.meta.url));
 const { values } = parseArgs({ options: {
@@ -18,7 +19,7 @@ const { values } = parseArgs({ options: {
 
 function run(command, args, timeout) {
   return new Promise((done, reject) => {
-    const child = spawn(command, args, { cwd: root, stdio: 'inherit', timeout, killSignal: 'SIGKILL' });
+    const child = spawn(command, args, { cwd: root, stdio: 'inherit', env: stripSigningSecrets(process.env), timeout, killSignal: 'SIGKILL' });
     child.once('error', reject);
     child.once('close', (code, signal) => code === 0 ? done() : reject(new Error(`${command} exited ${code ?? signal}`)));
   });

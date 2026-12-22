@@ -6,26 +6,26 @@
   "scripts": {
     "dev": "next dev --port 3906",
     "build": "next build",
-    "check": "fumadocs-mdx && next typegen && node ../../scripts/tsc-or-tsrs.mjs --noEmit",
-    "postinstall": "fumadocs-mdx"
+    "check": "next typegen && node ../../scripts/tsc-or-tsrs.mjs --noEmit"
   },
   "dependencies": {
-    "@bloxwap/font": "0.1.2",
-    "@bloxwap/hig": "0.2.0",
-    "fumadocs-core": "16.17.1",
-    "fumadocs-mdx": "15.4.7",
-    "fumadocs-ui": "16.17.1",
-    "next": "16.4.6",
+    "@bloxwap/font": "0.4.0",
+    "@bloxwap/hig": "0.17.0",
+    "@bloxwap/icons": "0.1.2",
+    "fumadocs-core": "17.0.4",
+    "fumadocs-mdx": "16.1.6",
+    "fumadocs-ui": "17.0.4",
+    "next": "16.5.3",
     "react": "19.3.1",
     "react-dom": "19.3.1"
   },
   "devDependencies": {
-    "@tailwindcss/postcss": "4.2.0",
-    "@types/mdx": "2.0.13",
-    "@types/node": "26.6.5",
-    "@types/react": "19.3.0",
+    "@tailwindcss/postcss": "4.3.5",
+    "@types/mdx": "2.0.14",
+    "@types/node": "26.6.12",
+    "@types/react": "19.3.4",
     "@types/react-dom": "19.3.0",
-    "tailwindcss": "4.2.0",
-    "typescript": "7.0.2"
+    "tailwindcss": "4.3.5",
+    "typescript": "7.1.2"
   }
 }

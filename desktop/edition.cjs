@@ -2,6 +2,11 @@ const fs = require('node:fs');
 const path = require('node:path');
 
 const SYMBOLS = new Set(['BTC', 'SOL', 'ETH', 'HYPE']);
+const ALLOWED_EXTERNAL_PREFIXES = new Map([
+  ['https://bloxwap.app', '/'],
+  ['https://bloxwap.github.io', '/screensaver/'],
+  ['https://github.com', '/bloxwap/'],
+]);
 
 /** Packaged edition metadata is generated from the shared asset catalog. */
 function validateEdition(value) {
@@ -57,4 +62,21 @@ function isEditionPage(value, pageURL, edition) {
   } catch { return false; }
 }
 
-module.exports = { validateEdition, loadEdition, editionIdentity, editionQuery, isEditionPage };
+/** Only explicit HTTPS Bloxwap destinations (no blob:, credentials, or arbitrary GitHub repos) may open externally. */
+function allowedExternalUrl(value) {
+  try {
+    const parsed = new URL(value);
+    if (parsed.protocol !== 'https:' || parsed.username !== '' || parsed.password !== '') return null;
+    const prefix = ALLOWED_EXTERNAL_PREFIXES.get(parsed.origin);
+    if (!prefix) return null;
+    if (/%2e|%2f|%5c/i.test(parsed.pathname)) return null;
+    if (prefix !== '/') {
+      const normalizedPath = parsed.pathname.toLowerCase();
+      const base = prefix.slice(0, -1);
+      if (normalizedPath !== base && !normalizedPath.startsWith(prefix)) return null;
+    }
+    return parsed.href;
+  } catch { return null; }
+}
+
+module.exports = { validateEdition, loadEdition, editionIdentity, editionQuery, isEditionPage, allowedExternalUrl };

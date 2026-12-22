@@ -43,6 +43,8 @@ test('price is the unrounded midpoint; invalid, crossed, stale-order and future 
   for (const levels of [[[], []], [[{ px: 'NaN' }], [{ px: '2' }]], [[{ px: '3' }], [{ px: '2' }]], [[{ px: '0' }], [{ px: '2' }]]]) {
     assert.equal(bookQuote({ ...book, levels: levels as typeof book.levels }, now, null), null);
   }
+  assert.equal(bookQuote({ ...book, levels: null as unknown as typeof book.levels }, now, null), null);
+  assert.equal(bookQuote({ ...book, levels: [[{ px: '1e308' }], [{ px: '1e308' }]] }, now, null)?.price, 1e308);
 });
 
 test('slow history cannot roll back a live point, even when timestamps coincide', () => {

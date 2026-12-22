@@ -4,7 +4,7 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const { pathToFileURL } = require('node:url');
-const { validateEdition, loadEdition, editionIdentity, editionQuery, isEditionPage } = require('./edition.cjs');
+const { validateEdition, loadEdition, editionIdentity, editionQuery, isEditionPage, allowedExternalUrl } = require('./edition.cjs');
 
 const catalog = [
   { symbol: 'BTC', name: 'Bitcoin', slug: 'bitcoin' },
@@ -97,5 +97,51 @@ test('edition metadata discards extra fields and refuses unsafe filesystem ident
   }
   for (const name of ['', 'Bitcoin\nOther', '<Bitcoin>', 'x'.repeat(41)]) {
     assert.throws(() => validateEdition({ ...catalog[0], name }), /Invalid screensaver edition/);
+  }
+});
+
+test('external navigation allowlist requires https, forbids credentials/blob schemes, and scopes GitHub/Pages paths', () => {
+  for (const allowed of [
+    'https://bloxwap.app/trade/BTC',
+    'https://bloxwap.app/',
+    'https://bloxwap.github.io/screensaver',
+    'https://bloxwap.github.io/screensaver/',
+    'https://bloxwap.github.io/screensaver/docs/installation/',
+    'https://github.com/bloxwap',
+    'https://github.com/bloxwap/screensaver',
+    'https://github.com/bloxwap/screensaver/releases/tag/v0.2.1',
+    'https://github.com/Bloxwap/screensaver',
+  ]) {
+    assert.equal(allowedExternalUrl(allowed), new URL(allowed).href, allowed);
+  }
+
+  for (const blocked of [
+    'blob:https://bloxwap.app/test-1',
+    'blob:https://github.com/bloxwap/screensaver',
+    'blob:https://bloxwap.github.io/screensaver/',
+    'http://bloxwap.app/trade/BTC',
+    'http://github.com/bloxwap/screensaver',
+    'javascript:alert(1)',
+    'file:///etc/passwd',
+    'data:text/html,<script>alert(1)</script>',
+    'https://user:pass@bloxwap.app/trade/BTC',
+    'https://user@github.com/bloxwap/screensaver',
+    'https://:pass@bloxwap.github.io/screensaver/',
+    'https://bloxwap.app:8443/trade/BTC',
+    'https://github.com/',
+    'https://github.com/other/repo',
+    'https://github.com/bloxwap-evil/repo',
+    'https://github.com/bloxwap/../other/repo',
+    'https://github.com/bloxwap/%2e%2e/other/repo',
+    'https://github.com/bloxwap/%2fother',
+    'https://github.com/bloxwap/%5cother',
+    'https://bloxwap.github.io/',
+    'https://bloxwap.github.io/other/',
+    'https://bloxwap.github.io/screensaver-evil/',
+    'https://evil.example/trade/BTC',
+    'not a URL',
+    '',
+  ]) {
+    assert.equal(allowedExternalUrl(blocked), null, blocked);
   }
 });

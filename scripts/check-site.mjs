@@ -73,7 +73,7 @@ for (const path of files.filter((file) => ['.html', '.css'].includes(extname(fil
   const documentPath = name.endsWith('index.html') ? name.slice(0, -'index.html'.length) : name;
   const current = new URL(`${basePath}/${documentPath}`, origin);
   const references = extname(path) === '.html'
-    ? [...text.matchAll(/\b(?:href|src)="([^"<>]+)"/g)].map((match) => decodeAttribute(match[1]))
+    ? [...text.matchAll(/(?<![-\w])(?:href|src)="([^"<>]+)"/g)].map((match) => decodeAttribute(match[1]))
     : [...text.matchAll(/url\(\s*["']?([^\s"')]+)["']?\s*\)/g)].map((match) => match[1]);
   for (const value of references) {
     if (value.startsWith('#') || /^(?:data:|mailto:|tel:|javascript:|blob:)/.test(value)) continue;

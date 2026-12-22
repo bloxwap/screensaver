@@ -37,12 +37,15 @@ export function positive(value: unknown): number | null {
 export function bookQuote(book: {
   coin: string; time: number; levels: [{ px: string }[], { px: string }[]];
 }, now: number, previous: Quote | null, symbol: AssetSymbol = DEFAULT_ASSET.symbol): Quote | null {
+  if (!Array.isArray(book?.levels) || !Array.isArray(book.levels[0]) || !Array.isArray(book.levels[1])) return null;
   const bid = positive(book.levels[0][0]?.px);
   const ask = positive(book.levels[1][0]?.px);
   if (book.coin !== symbol || bid === null || ask === null || bid > ask) return null;
   if (!Number.isFinite(book.time) || book.time <= 0 || book.time > now + 5_000) return null;
   if (previous && book.time <= previous.time) return null;
-  return { price: (bid + ask) / 2, time: book.time, receivedAt: now };
+  const price = bid + (ask - bid) / 2;
+  if (!Number.isFinite(price)) return null;
+  return { price, time: book.time, receivedAt: now };
 }
 
 export function toPoint(time: number, price: number, source: PricePoint['source']): PricePoint {

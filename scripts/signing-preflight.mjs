@@ -38,17 +38,22 @@ export function signingPreflight({ platform = process.platform, channel = proces
   return { platform, channel, signingRequired: true };
 }
 
+/** Remove code-signing and notarization credentials from child process environments. */
+export function stripSigningSecrets(env = process.env) {
+  const result = { ...env };
+  for (const key of Object.keys(result)) {
+    if (/^(?:WIN_)?CSC_/.test(key) || /^APPLE_/.test(key) || /^AZURE_(?:TENANT_ID|CLIENT_ID|CLIENT_SECRET)$/.test(key)) delete result[key];
+  }
+  return result;
+}
+
 /** Preview builds must not pick up a developer's signing identity by accident. */
 export function signingEnvironment({ channel = 'preview', env = process.env } = {}) {
   if (!SIGNING_CHANNELS.includes(channel)) throw new Error('Release channel must be preview or stable.');
-  const result = { ...env, SCREENSAVER_RELEASE_CHANNEL: channel };
   if (channel === 'preview') {
-    for (const key of Object.keys(result)) {
-      if (/^(?:WIN_)?CSC_/.test(key) || /^APPLE_/.test(key) || /^AZURE_(?:TENANT_ID|CLIENT_ID|CLIENT_SECRET)$/.test(key)) delete result[key];
-    }
-    result.CSC_IDENTITY_AUTO_DISCOVERY = 'false';
+    return { ...stripSigningSecrets(env), SCREENSAVER_RELEASE_CHANNEL: channel, CSC_IDENTITY_AUTO_DISCOVERY: 'false' };
   }
-  return result;
+  return { ...env, SCREENSAVER_RELEASE_CHANNEL: channel };
 }
 
 export function parseSigningArgs(argv, allowed = ['platform', 'channel']) {

@@ -8,6 +8,7 @@ import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
 import { runMain } from './lib/cli.mjs';
 import { artifactNames, desktopOptions, nativePlatform } from './lib/desktop-config.cjs';
+import { stripSigningSecrets } from './signing-preflight.mjs';
 
 const PROJECT_ROOT = fileURLToPath(new URL('../', import.meta.url));
 const TEST_IDLE_MINUTES = [10, 15, 30];
@@ -65,7 +66,8 @@ export function resolveArtifactPlans({ platform, arch, assets, projectRoot = PRO
 }
 
 function runCommand(command, args, options = {}) {
-  const result = spawnSync(command, args, { encoding: 'utf8', maxBuffer: 16 * 1024 * 1024, ...options });
+  const env = stripSigningSecrets(options.env ?? process.env);
+  const result = spawnSync(command, args, { encoding: 'utf8', maxBuffer: 16 * 1024 * 1024, ...options, env });
   if (result.error || result.status !== 0) {
     const output = [result.stdout, result.stderr].filter(Boolean).join('\n').trim();
     throw new Error(`${command} ${args.join(' ')} failed (${result.status ?? result.error?.code ?? 'unknown'}): ${output}`);
@@ -111,7 +113,7 @@ if ($null -eq $match) { Write-Output 'null'; exit 0 }
 } | ConvertTo-Json -Compress
 `;
   const stdout = runCommand('pwsh', ['-NoLogo', '-NoProfile', '-NonInteractive', '-Command', script], {
-    env: { ...process.env, TARGET_DISPLAY_NAME: displayName },
+    env: { ...stripSigningSecrets(process.env), TARGET_DISPLAY_NAME: displayName },
   });
   return stdout && stdout !== 'null' ? JSON.parse(stdout) : null;
 }
@@ -137,7 +139,7 @@ export function parseUninstallCommand(uninstallString) {
 
 async function launchAndInspectEdition({ electron, executablePath, extraArgs = [], options, testIdleMinutes, requireLive, timeoutMs }) {
   const overrideSymbol = conflictingAsset(options.asset.symbol);
-  const env = { ...process.env, SCREENSAVER_ASSET: overrideSymbol };
+  const env = { ...stripSigningSecrets(process.env), SCREENSAVER_ASSET: overrideSymbol };
   const app = await electron.launch({ executablePath, args: extraArgs, env, timeout: timeoutMs });
   const consoleErrors = [];
   const pageErrors = [];

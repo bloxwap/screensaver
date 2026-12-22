@@ -1,9 +1,12 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import { readFileSync } from 'node:fs';
 import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { conflictingAsset, parseSmokeArgs, parseUninstallCommand, resolveArtifactPlans, runDesktopSmoke, sha256File } from './desktop-smoke.mjs';
+
+const PACKAGE_VERSION = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8')).version;
 
 test('parseSmokeArgs validates platforms, unique assets, and timeout bounds', () => {
   const parsed = parseSmokeArgs(['--platform', 'linux', '--assets', 'btc,sol', '--require-live', '--timeout-ms', '60000']);
@@ -47,8 +50,8 @@ test('parseUninstallCommand extracts quoted and unquoted NSIS executables with f
 test('resolveArtifactPlans maps Windows and Linux release artifact paths cleanly', () => {
   const winPlans = resolveArtifactPlans({ platform: 'windows', arch: 'x64', assets: ['BTC', 'SOL'] });
   assert.equal(winPlans.length, 2);
-  assert.ok(winPlans[0].files.some((f) => f.endsWith('bloxwap-screensaver-bitcoin-0.2.0-windows-x64.exe')));
-  assert.ok(winPlans[1].files.some((f) => f.endsWith('bloxwap-screensaver-solana-0.2.0-windows-x64.exe')));
+  assert.ok(winPlans[0].files.some((f) => f.endsWith(`bloxwap-screensaver-bitcoin-${PACKAGE_VERSION}-windows-x64.exe`)));
+  assert.ok(winPlans[1].files.some((f) => f.endsWith(`bloxwap-screensaver-solana-${PACKAGE_VERSION}-windows-x64.exe`)));
 
   const linuxPlans = resolveArtifactPlans({ platform: 'linux', arch: 'x64', assets: ['BTC'] });
   assert.equal(linuxPlans[0].files.length, 2);

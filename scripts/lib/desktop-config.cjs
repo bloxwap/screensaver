@@ -66,7 +66,7 @@ function desktopConfig(input = {}, environment = process.env) {
     npmRebuild: false,
     publish: null,
     artifactName,
-    win: { target: [target('nsis')], executableName: options.identity, icon: path.join(options.projectRoot, 'public/icon-512.png'), artifactName, forceCodeSigning: stable, ...(stable ? { signtoolOptions: { signingHashAlgorithms: ['sha256'], rfc3161TimeStampServer: 'http://timestamp.digicert.com' } } : {}) },
+    win: { target: [target('nsis')], executableName: options.identity, icon: path.join(options.projectRoot, 'public/icon-512.png'), artifactName, forceCodeSigning: stable, ...(stable ? { signtoolOptions: { signingHashAlgorithms: ['sha256'], rfc3161TimeStampServer: 'https://timestamp.digicert.com' } } : {}) },
     linux: { target: [target('AppImage'), target('deb')], executableName: options.identity, category: 'Utility', icon: path.join(options.projectRoot, 'public/icon-512.png'), maintainer: 'Bloxwap <support@bloxwap.com>', artifactName },
     nsis: { oneClick: false, allowToChangeInstallationDirectory: true, perMachine: false, deleteAppDataOnUninstall: false, uninstallDisplayName: options.productName, artifactName },
   };
