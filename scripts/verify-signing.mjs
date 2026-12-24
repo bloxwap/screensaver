@@ -1,12 +1,13 @@
-import { createHash } from 'node:crypto';
-import { createReadStream } from 'node:fs';
 import { mkdtemp, mkdir, readdir, rm, stat, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { runMain } from './lib/cli.mjs';
+import { sha256File } from './lib/releases.mjs';
 import { parseSigningArgs, SIGNING_CHANNELS, signingPlatform, stripSigningSecrets } from './signing-preflight.mjs';
 import { macOSBuildPlan, verifyMacOSBundle } from './macos-build.mjs';
+
+export { sha256File };
 
 const FORMATS = { macos: ['dmg', 'zip'], windows: ['exe'], linux: ['AppImage', 'deb'] };
 const HOST = { macos: 'darwin', windows: 'win32', linux: 'linux' };
@@ -23,12 +24,6 @@ const INSTALLER_PATTERNS = {
     deb: /^bloxwap-screensaver-(bitcoin|solana|ethereum|hyperliquid)-([0-9]+\.[0-9]+\.[0-9]+(?:-[A-Za-z0-9.-]+)?)-linux-(arm64|x64)\.deb$/,
   },
 };
-
-export async function sha256File(file) {
-  const hash = createHash('sha256');
-  for await (const chunk of createReadStream(file)) hash.update(chunk);
-  return hash.digest('hex');
-}
 
 export function execute(command, args, options = {}) {
   const env = stripSigningSecrets(options.env ?? process.env);

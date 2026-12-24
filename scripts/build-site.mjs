@@ -51,7 +51,6 @@ await Promise.all([
     await mkdir(dirname(destination), { recursive: true });
     await cp(resolve(root, 'public', asset.icon), destination);
   }),
-  cp(resolve(root, 'public/icon-512.png'), resolve(docs, 'public/icon-512.png')),
   writeFile(resolve(docs, 'public/.nojekyll'), ''),
 ]);
 

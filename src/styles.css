@@ -78,7 +78,6 @@ button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible
 .install-primary:active { transform: scale(.98); }
 .install-primary svg { flex: 0 0 22px; }
 .install-dialog .install-note { margin: 16px 8px 0; font-size: 11px; text-align: center; }
-.install-note code { color: var(--foreground); font: 500 11px 'Bloxwap Mono', monospace; overflow-wrap: anywhere; }
 .install-note > span { display: block; margin-top: 4px; }
 .install-dialog .install-guide { margin-top: 24px; padding: 16px; border-radius: 14px; background: var(--secondary); text-align: center; }
 .install-guide strong, .install-note strong { color: var(--foreground); font-weight: 600; }

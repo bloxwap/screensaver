@@ -95,4 +95,4 @@ function parseDesktopArgs(args) {
   return result;
 }
 
-module.exports = { PROJECT_ROOT, SUPPORTED_ARCHITECTURES, FORMATS, nativePlatform, desktopOptions, desktopConfig, artifactNames, parseDesktopArgs };
+module.exports = { SUPPORTED_ARCHITECTURES, nativePlatform, desktopOptions, desktopConfig, artifactNames, parseDesktopArgs };

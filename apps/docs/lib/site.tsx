@@ -1,7 +1,7 @@
 import type { BaseLayoutProps } from 'fumadocs-ui/layouts/shared';
 
-export const basePath = process.env.NEXT_PUBLIC_BASE_PATH ?? '';
-export const siteUrl = 'https://bloxwap.github.io';
+const basePath = process.env.NEXT_PUBLIC_BASE_PATH ?? '';
+const siteUrl = 'https://bloxwap.github.io';
 export const repository = 'https://github.com/bloxwap/screensaver';
 export const asset = (path: string) => `${basePath}${path}`;
 export const canonical = (path: string) => `${siteUrl}${asset(path)}`;

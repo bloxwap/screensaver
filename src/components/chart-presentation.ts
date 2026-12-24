@@ -17,7 +17,7 @@ export function formatUsd(value: number, decimals = 2): string {
   return formatter.format(value);
 }
 
-export type ChartFrameBuffer = { points: [number, number][]; pool: [number, number][] };
+type ChartFrameBuffer = { points: [number, number][]; pool: [number, number][] };
 
 export function createChartFrameBuffer(): ChartFrameBuffer {
   return { points: [], pool: [] };

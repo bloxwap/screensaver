@@ -30,7 +30,6 @@ async function mockMarket(page: Page, options: { stale?: boolean; historyFails?:
       subscriptions.push(message.subscription);
       socket.send(JSON.stringify({ channel: 'subscriptionResponse', data: message }));
       if (message.subscription.type === 'l2Book') sendBook(price, Date.now() - (options.stale ? 60_000 : 0));
-      if (message.subscription.type === 'activeAssetCtx') socket.send(JSON.stringify({ channel: 'activeAssetCtx', data: { coin: symbol, ctx: { prevDayPx: String(price * 0.97), dayNtlVlm: '1230000000', markPx: String(price), midPx: String(price) } } }));
     });
   });
   return { sendBook, subscriptions, historySymbols, close: () => {
@@ -521,7 +520,7 @@ for (const asset of [
     await expect(page.getByRole('link', { name: `Open ${asset.name} on Bloxwap`, exact: true })).toHaveAttribute('href', `https://bloxwap.app/trade/${asset.symbol}`);
     await expect(page.locator('link[rel="manifest"]')).toHaveAttribute('href', new RegExp(`manifest-${asset.symbol.toLowerCase()}\\.webmanifest$`));
     await expect.poll(() => feed.subscriptions.filter((entry) => entry.type === 'l2Book').length).toBe(1);
-    expect(feed.subscriptions.map((entry) => entry.coin)).toEqual([asset.symbol, asset.symbol]);
+    expect(feed.subscriptions.map((entry) => entry.coin)).toEqual([asset.symbol]);
     await expect.poll(() => feed.historySymbols.length).toBeGreaterThan(0);
     expect(new Set(feed.historySymbols)).toEqual(new Set([asset.symbol]));
 
@@ -679,7 +678,7 @@ for (const asset of [
     // remains edition-specific whenever the QR is shown in a larger preview.
     await expect(page.getByRole('link', { name: `Open ${asset.name} on Bloxwap`, exact: true, includeHidden: true })).toHaveAttribute('href', `https://bloxwap.app/trade/${asset.symbol}`);
     await expect.poll(() => feed.subscriptions.filter((entry) => entry.type === 'l2Book').length).toBe(1);
-    expect(feed.subscriptions.map((entry) => entry.coin)).toEqual([asset.symbol, asset.symbol]);
+    expect(feed.subscriptions.map((entry) => entry.coin)).toEqual([asset.symbol]);
 
     // A native bundle's identity must not change through a browser navigation API.
     await page.evaluate((nextAsset) => {

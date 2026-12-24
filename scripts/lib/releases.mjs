@@ -6,7 +6,7 @@ import { basename, join } from 'node:path';
 export const REPOSITORY = 'bloxwap/screensaver';
 export const CATALOG = JSON.parse(readFileSync(new URL('../../config/assets.json', import.meta.url), 'utf8'));
 export const EMPTY_MANIFEST = Object.freeze({ schemaVersion: 1, version: null, tag: null, publishedAt: null, releaseUrl: null, channel: 'unreleased', downloads: [] });
-export const TARGETS = Object.freeze([
+const TARGETS = Object.freeze([
   { platform: 'macos', arch: 'arm64', formats: ['dmg', 'zip'] },
   { platform: 'macos', arch: 'x64', formats: ['dmg', 'zip'] },
   { platform: 'windows', arch: 'x64', formats: ['exe'] },

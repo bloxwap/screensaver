@@ -1,4 +1,3 @@
-import { createHash } from 'node:crypto';
 import { spawnSync } from 'node:child_process';
 import { chmod, copyFile, mkdir, mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises';
 import os from 'node:os';
@@ -8,7 +7,10 @@ import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
 import { runMain } from './lib/cli.mjs';
 import { artifactNames, desktopOptions, nativePlatform } from './lib/desktop-config.cjs';
+import { sha256File } from './lib/releases.mjs';
 import { stripSigningSecrets } from './signing-preflight.mjs';
+
+export { sha256File };
 
 const PROJECT_ROOT = fileURLToPath(new URL('../', import.meta.url));
 const TEST_IDLE_MINUTES = [10, 15, 30];
@@ -49,12 +51,6 @@ export function parseSmokeArgs(args = []) {
 
 export function conflictingAsset(symbol) {
   return symbol === 'HYPE' ? 'ETH' : 'HYPE';
-}
-
-export async function sha256File(filePath) {
-  const hash = createHash('sha256');
-  hash.update(await readFile(filePath));
-  return hash.digest('hex');
 }
 
 export function resolveArtifactPlans({ platform, arch, assets, projectRoot = PROJECT_ROOT }) {

@@ -23,9 +23,6 @@ async function mockPreview(page: Page, symbol: string, price: number) {
       if (message.subscription.type === 'l2Book') socket.send(JSON.stringify({ channel: 'l2Book', data: {
         coin: symbol, time: Date.now(), levels: [[{ px: String(price - 0.01), sz: '1', n: 1 }], [{ px: String(price + 0.01), sz: '1', n: 1 }]],
       } }));
-      if (message.subscription.type === 'activeAssetCtx') socket.send(JSON.stringify({ channel: 'activeAssetCtx', data: {
-        coin: symbol, ctx: { prevDayPx: String(price * 0.97), dayNtlVlm: '10000000', markPx: String(price), midPx: String(price) },
-      } }));
     });
   });
   return subscriptions;
@@ -191,7 +188,7 @@ for (const asset of assets) {
     expect(response?.status()).toBe(200);
     await expect(page.getByTestId('price')).toHaveAttribute('aria-label', `${asset.name} ${asset.price.toFixed(2)} US dollars`);
     await expect(page.getByRole('link', { name: `Open ${asset.name} on Bloxwap`, exact: true })).toHaveAttribute('href', `https://bloxwap.app/trade/${asset.symbol}`);
-    expect(subscriptions).toEqual([asset.symbol, asset.symbol]);
+    expect(subscriptions).toEqual([asset.symbol]);
     if (asset.symbol === 'BTC') await page.screenshot({ path: info.outputPath('preview-btc.png'), fullPage: true });
     await page.reload();
     await expect(page).toHaveTitle(`Bloxwap Screensaver · ${asset.name}`);

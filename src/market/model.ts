@@ -7,20 +7,18 @@ export const MAX_POINTS = 3_700;
 
 export type Quote = { price: number; time: number; receivedAt: number };
 export type PricePoint = Candle & { source: 'history' | 'live' };
-export type Connection = 'connecting' | 'connected' | 'reconnecting' | 'disconnected';
-export type FeedStatus = 'connecting' | 'live' | 'stale' | 'offline' | 'reconnecting';
+type Connection = 'connecting' | 'connected' | 'reconnecting' | 'disconnected';
+type FeedStatus = 'connecting' | 'live' | 'stale' | 'offline' | 'reconnecting';
 export type MarketSnapshot = {
   quote: Quote | null;
   points: PricePoint[];
-  previousDay: number | null;
-  dayVolume: number | null;
   connection: Connection;
   connectedAt: number;
   historyError: boolean;
 };
 
 export const initialSnapshot = (): MarketSnapshot => ({
-  quote: null, points: [], previousDay: null, dayVolume: null,
+  quote: null, points: [],
   connection: 'connecting', connectedAt: 0, historyError: false,
 });
 
