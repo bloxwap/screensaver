@@ -41,6 +41,7 @@ test('every supported edition/architecture has a unique artifact, application id
           assert.equal(config.productName, `Bloxwap ${asset.name} Screensaver`);
           assert.equal(config.directories.app, options.stageDirectory);
           assert.ok(config.files.includes('desktop/edition.json'));
+          assert.deepEqual(config.electronLanguages, ['en-US']);
           assert.equal(config.mac, undefined);
         }
         assert.ok(!stages.has(options.stageDirectory));
@@ -138,11 +139,22 @@ test('post-pack verification accepts Windows/POSIX archive listings and rejects 
   await mkdir(path.join(projectRoot, 'dist/assets'), { recursive: true });
   await writeFile(path.join(projectRoot, 'dist/index.html'), '<!doctype html><script src="./assets/index.js"></script>');
   for (const name of ['preload.cjs', 'edition.cjs', 'idle.cjs']) await writeFile(path.join(projectRoot, 'desktop', name), '// fixture');
-  for (const name of ['trayTemplate.png', 'brand/ETH.svg', 'brand/BloxwapSans-Variable.woff2', 'brand/BloxwapMono-Variable.woff2', 'assets/index.js']) await writeFile(path.join(projectRoot, 'dist', name), 'fixture');
+  for (const name of ['trayTemplate.png', 'brand/ETH.svg', 'brand/BTC.svg', 'brand/BloxwapSans-Variable.latin.woff2', 'brand/BloxwapSans-Variable.other.woff2', 'brand/BloxwapMono-Variable.latin.woff2', 'brand/SpaceGrotesk-Bold.woff2', 'brand/Bloxwap-OFL.txt', 'assets/index.js', 'assets/InstallDialog-1234.js', 'assets/workbox-window.prod.es5-1234.js', 'assets/virtual_pwa-register-1234.js', 'sw.js', 'workbox-1234.js', 'manifest.webmanifest', 'icon-512.png', 'icon-192.png', 'apple-touch-icon.png', 'icon.svg']) await writeFile(path.join(projectRoot, 'dist', name), 'fixture');
   const options = await stageDesktop({ projectRoot, asset: 'ETH', platform: 'linux', arch: 'x64' });
   const archive = path.join(projectRoot, 'app.asar');
   await createFinishedArchive(options.stageDirectory, archive);
   assert.equal(verifyDesktopArchive(archive, options).asset, 'ETH');
+  // Unreachable PWA and non-matching edition files are excluded from Electron staging while Settings assets stay.
+  const stagedFiles = new Set(asar.listPackage(archive).map((file) => file.replaceAll('\\', '/').replace(/^\/+/, '')));
+  assert.ok(stagedFiles.has('dist/assets/InstallDialog-1234.js'));
+  assert.ok(stagedFiles.has('dist/brand/SpaceGrotesk-Bold.woff2'));
+  for (const omitted of [
+    'dist/sw.js', 'dist/workbox-1234.js', 'dist/manifest.webmanifest', 'dist/icon-512.png',
+    'dist/icon-192.png', 'dist/apple-touch-icon.png', 'dist/icon.svg', 'dist/brand/BTC.svg',
+    'dist/brand/Bloxwap-OFL.txt', 'dist/assets/workbox-window.prod.es5-1234.js', 'dist/assets/virtual_pwa-register-1234.js',
+  ]) {
+    assert.ok(!stagedFiles.has(omitted), `Desktop archive must exclude ${omitted}`);
+  }
 
   // Exercise both ASAR host formats on every runner, so macOS/Linux tests also
   // catch Windows-only separator regressions while still reading a real archive.
@@ -165,6 +177,7 @@ test('post-pack verification accepts Windows/POSIX archive listings and rejects 
   assert.throws(() => verifyDesktopArchive(archive, options), /references a missing file/);
 
   // Missing renderer JS without broken HTML reference.
+  await rm(path.join(options.stageDirectory, 'dist/assets/InstallDialog-1234.js'));
   await writeFile(path.join(options.stageDirectory, 'dist/index.html'), '<!doctype html><title>Empty</title>');
   await createFinishedArchive(options.stageDirectory, archive);
   assert.throws(() => verifyDesktopArchive(archive, options), /no renderer JavaScript/);

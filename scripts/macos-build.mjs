@@ -8,6 +8,27 @@ import { signMacOSBundle } from './sign-macos-bundle.mjs';
 
 const MINIMUM_SYSTEM_VERSION = '13.0';
 const SWIFT_ARCHITECTURES = { arm64: 'arm64', x64: 'x86_64' };
+const MACOS_EXCLUDED_FILES = new Set([
+  'sw.js',
+  'icon-192.png',
+  'icon-512.png',
+  'apple-touch-icon.png',
+  'icon.svg',
+  'trayTemplate.png',
+]);
+
+function includeMacOSRendererFile(root, file, symbol) {
+  const rel = path.relative(root, file).split(path.sep).join('/');
+  if (!rel) return true;
+  if (MACOS_EXCLUDED_FILES.has(rel)) return false;
+  if (/^workbox-.*\.js$/.test(rel)) return false;
+  if (/^manifest(?:-[a-z0-9]+)?\.webmanifest$/.test(rel)) return false;
+  if (/^assets\/(?:workbox-window\.|virtual_pwa-register-|InstallDialog-)/.test(rel)) return false;
+  if (/^brand\/(?:SpaceGrotesk-Bold\.|.*-OFL\.txt$)/.test(rel)) return false;
+  const coinSvg = /^brand\/([A-Z0-9]+)\.svg$/.exec(rel);
+  if (coinSvg && coinSvg[1] !== symbol) return false;
+  return true;
+}
 
 export function execute(command, args, options = {}) {
   const result = spawnSync(command, args, { encoding: 'utf8', maxBuffer: 8 * 1024 * 1024, ...options });
@@ -105,6 +126,8 @@ export function swiftArguments(plan, sdk, sources) {
     '-framework', 'ScreenSaver', '-framework', 'AppKit', '-framework', 'WebKit',
     // swiftc normally emits a dylib; the screen saver engine loads MH_BUNDLE plugins.
     '-Xlinker', '-bundle',
+    '-Xlinker', '-dead_strip',
+    '-Xlinker', '-x',
     ...sources,
     '-o', plan.binary,
   ];
@@ -137,8 +160,9 @@ export async function verifyMacOSBundle(plan, run = execute) {
     `Contents/MacOS/${plan.identity}`, 'Contents/Info.plist', 'Contents/Resources/edition.json',
     'Contents/Resources/dist/index.html', 'Contents/Resources/dist/third-party-notices.txt',
     `Contents/Resources/dist/brand/${plan.asset.symbol}.svg`,
-    'Contents/Resources/dist/brand/BloxwapSans-Variable.woff2',
-    'Contents/Resources/dist/brand/BloxwapMono-Variable.woff2',
+    'Contents/Resources/dist/brand/BloxwapSans-Variable.latin.woff2',
+    'Contents/Resources/dist/brand/BloxwapSans-Variable.other.woff2',
+    'Contents/Resources/dist/brand/BloxwapMono-Variable.latin.woff2',
   ];
   for (const file of required) if (!files.has(file)) throw new Error(`Native screen saver is missing ${file}.`);
   if ([...files].some((file) => /(?:^|\/)(?:node_modules|desktop|apps)(?:\/|$)/.test(file) || /\.app\//.test(file) || file.endsWith('.asar'))) {
@@ -173,7 +197,10 @@ export async function buildMacOS(input = {}, { run = execute, host = process.pla
     mkdir(plan.workDirectory, { recursive: true }),
   ]);
   await Promise.all([
-    cp(renderer, path.join(plan.resources, 'dist'), { recursive: true }),
+    cp(renderer, path.join(plan.resources, 'dist'), {
+      recursive: true,
+      filter: (file) => includeMacOSRendererFile(renderer, file, plan.asset.symbol),
+    }),
     writeFile(path.join(plan.resources, 'edition.json'), `${JSON.stringify({ symbol: plan.asset.symbol, name: plan.asset.name, slug: plan.asset.slug }, null, 2)}\n`),
     writeFile(path.join(plan.bundle, 'Contents/Info.plist'), metadataPlist(bundleMetadata(plan))),
     writeFile(path.join(plan.bundle, 'Contents/PkgInfo'), 'BNDL????'),

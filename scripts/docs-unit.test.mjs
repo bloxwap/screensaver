@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtemp, mkdir, rm, writeFile } from 'node:fs/promises';
+import { mkdtemp, mkdir, readFile, rm, writeFile } from 'node:fs/promises';
 import net from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
@@ -237,5 +237,12 @@ test('build-site and serve-site reject protocol-relative base paths and redirect
     const res = await rawRequest(target);
     assert.match(res.statusLine, /400/, `expected 400 for ${target}, got ${res.statusLine}`);
     assert.equal(res.headers.location, undefined);
+  }
+});
+
+test('apps/docs hig-subset.css defines every HIG component class used by the docs site', async () => {
+  const subset = await readFile(new URL('../apps/docs/app/hig-subset.css', import.meta.url), 'utf8');
+  for (const cls of ['.hig-button', '.hig-link', '.hig-surface', '.hig-alert', '.hig-empty-state', '.hig-empty-state-icon', '.hig-sr-only']) {
+    assert.ok(subset.includes(cls), `apps/docs/app/hig-subset.css is missing ${cls}`);
   }
 });

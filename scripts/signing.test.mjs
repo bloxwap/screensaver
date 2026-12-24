@@ -110,8 +110,9 @@ function macRunner(calls, { channel = 'stable', wrongAsset = false, wrongArchite
           'Contents/Resources/dist/assets/index.js': '/* renderer */',
           'Contents/Resources/dist/third-party-notices.txt': 'notices',
           'Contents/Resources/dist/brand/BTC.svg': '<svg/>',
-          'Contents/Resources/dist/brand/BloxwapSans-Variable.woff2': 'font',
-          'Contents/Resources/dist/brand/BloxwapMono-Variable.woff2': 'font',
+          'Contents/Resources/dist/brand/BloxwapSans-Variable.latin.woff2': 'font',
+          'Contents/Resources/dist/brand/BloxwapSans-Variable.other.woff2': 'font',
+          'Contents/Resources/dist/brand/BloxwapMono-Variable.latin.woff2': 'font',
         };
         for (const [name, content] of Object.entries(contents)) { mkdirSync(path.dirname(path.join(bundle, name)), { recursive: true }); writeFileSync(path.join(bundle, name), content); }
       }

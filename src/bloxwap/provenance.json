@@ -1,13 +1,13 @@
 {
   "repository": "bloxwap/monorepo",
   "commit": "652a3618252e96a954f7e93d8f59af6c0f26ac7b",
-  "fontVersion": "0.1.2",
+  "fontVersion": "0.4.0",
   "files": [
     {
       "source": "packages/markets/svg/BTC.svg",
       "destination": "public/brand/BTC.svg",
       "sourceSha256": "f1d105d8bfe4692dc47e9236bbb4039693c942613729bb82a227daa0020b4c35",
-      "sha256": "f1d105d8bfe4692dc47e9236bbb4039693c942613729bb82a227daa0020b4c35"
+      "sha256": "9e869ab78450f022d0e68c8e97b710b101e2daeebd12f5d8e5f16dbbd5bf146f"
     },
     {
       "source": "packages/tokens/src/brand.ts",
@@ -34,32 +34,38 @@
       "sha256": "937292e0196b3fe54635dcb5d7bfd41edc9e2c1880af8c1d66596d359857606f"
     },
     {
-      "source": "node_modules/@bloxwap/font/fonts/BloxwapSans/BloxwapSans-Variable.woff2",
-      "destination": "public/brand/BloxwapSans-Variable.woff2",
-      "sourceSha256": "96f6be58023b1d22152c797336282a4330a47ab4a3c0ab87451be887903746b7",
-      "sha256": "96f6be58023b1d22152c797336282a4330a47ab4a3c0ab87451be887903746b7"
+      "source": "node_modules/@bloxwap/font/fonts/BloxwapSans/BloxwapSans-Variable.latin.woff2",
+      "destination": "public/brand/BloxwapSans-Variable.latin.woff2",
+      "sourceSha256": "36bcc0fc45a113a1b42a7be05d7c9bedc12363abfa0943714671569d99c40515",
+      "sha256": "36bcc0fc45a113a1b42a7be05d7c9bedc12363abfa0943714671569d99c40515"
     },
     {
-      "source": "node_modules/@bloxwap/font/fonts/BloxwapMono/BloxwapMono-Variable.woff2",
-      "destination": "public/brand/BloxwapMono-Variable.woff2",
-      "sourceSha256": "fa66e41575807c3d260d8f5b493be349cac127836b0174976c7d4876237d2632",
-      "sha256": "fa66e41575807c3d260d8f5b493be349cac127836b0174976c7d4876237d2632"
+      "source": "node_modules/@bloxwap/font/fonts/BloxwapSans/BloxwapSans-Variable.other.woff2",
+      "destination": "public/brand/BloxwapSans-Variable.other.woff2",
+      "sourceSha256": "b8e95641171c4d3e0289a916fa954596bde46d5b71e02a051b89d94e67d3e3ac",
+      "sha256": "b8e95641171c4d3e0289a916fa954596bde46d5b71e02a051b89d94e67d3e3ac"
+    },
+    {
+      "source": "node_modules/@bloxwap/font/fonts/BloxwapMono/BloxwapMono-Variable.latin.woff2",
+      "destination": "public/brand/BloxwapMono-Variable.latin.woff2",
+      "sourceSha256": "233309dbdf69aaeae2138127128818aaef3f41c3ed7d65304150d257979cd4e4",
+      "sha256": "233309dbdf69aaeae2138127128818aaef3f41c3ed7d65304150d257979cd4e4"
     },
     {
       "source": "packages/tokens/assets/fonts/Bloxwap-OFL.txt",
-      "destination": "public/brand/Bloxwap-OFL.txt",
+      "destination": "config/licenses/Bloxwap-OFL.txt",
       "sourceSha256": "9c4b224dbad41d9cf7f0a65ddf83c04e1b3a838e073ee25280c6a838f2577804",
       "sha256": "9c4b224dbad41d9cf7f0a65ddf83c04e1b3a838e073ee25280c6a838f2577804"
     },
     {
       "source": "apps/app/public/fonts/SpaceGrotesk-Bold.ttf",
-      "destination": "public/brand/SpaceGrotesk-Bold.ttf",
+      "destination": "public/brand/SpaceGrotesk-Bold.woff2",
       "sourceSha256": "7209bbb75fc0f5c546a5f5773b0db74ffc6abf04c2148c1105cace5765a96bdb",
-      "sha256": "7209bbb75fc0f5c546a5f5773b0db74ffc6abf04c2148c1105cace5765a96bdb"
+      "sha256": "b86ae5bfaf5ee97a4e2c58007de7c9c3c7fdaccc36d34e4bd577b71b6c4f10ed"
     },
     {
       "source": "apps/app/public/fonts/OFL.txt",
-      "destination": "public/brand/SpaceGrotesk-OFL.txt",
+      "destination": "config/licenses/SpaceGrotesk-OFL.txt",
       "sourceSha256": "564ce565c371c5e5bbf286006565a7c9aa55a9f56e7ca58d56e05d649dd61a72",
       "sha256": "18a4de52385f6b988782639d5d0cc1326e5a8c2de9a7f01d7b20d9aedcc60943"
     },
@@ -68,21 +74,21 @@
       "destination": "public/brand/SOL.svg",
       "sourceCommit": "fb626f7cd1e04a6fd7543bb9f0c43277059dcda9",
       "sourceSha256": "a34f98bc24dbe214c5bbeb760e4eaf927dae5c4ab365658d0c7a5ef5ae5b0197",
-      "sha256": "a34f98bc24dbe214c5bbeb760e4eaf927dae5c4ab365658d0c7a5ef5ae5b0197"
+      "sha256": "8f19662fa1f7784e95a0f6ec5aaecbb184d3de794a2bd96858bd4b925476c939"
     },
     {
       "source": "packages/markets/svg/ETH.svg",
       "destination": "public/brand/ETH.svg",
       "sourceCommit": "fb626f7cd1e04a6fd7543bb9f0c43277059dcda9",
       "sourceSha256": "e90664708ed75ac163229a56f17dc6b44e91f078f14fd40f21c5659dff1a8dd9",
-      "sha256": "e90664708ed75ac163229a56f17dc6b44e91f078f14fd40f21c5659dff1a8dd9"
+      "sha256": "91db98c00083701282ef14bed31e11dd944f6b929b000190286fdb067e6fba0f"
     },
     {
       "source": "packages/markets/svg/HYPE.svg",
       "destination": "public/brand/HYPE.svg",
       "sourceCommit": "fb626f7cd1e04a6fd7543bb9f0c43277059dcda9",
       "sourceSha256": "0bed6f24e6c45a5462aa3b28cc698dec33128f986df3d3ad02bf742f9bb0df76",
-      "sha256": "0bed6f24e6c45a5462aa3b28cc698dec33128f986df3d3ad02bf742f9bb0df76"
+      "sha256": "6ccb767a62272df7c161126b0ed905dcacf9289ebca32dce03943ad8c2e23c4c"
     }
   ]
 }

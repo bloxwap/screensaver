@@ -1,8 +1,9 @@
 @import './bloxwap/tokens.css';
 
-@font-face { font-family: 'Bloxwap Sans'; src: url('/brand/BloxwapSans-Variable.woff2') format('woff2'); font-weight: 100 900; font-display: swap; }
-@font-face { font-family: 'Bloxwap Mono'; src: url('/brand/BloxwapMono-Variable.woff2') format('woff2'); font-weight: 100 900; font-display: swap; }
-@font-face { font-family: 'Space Grotesk'; src: url('/brand/SpaceGrotesk-Bold.ttf') format('truetype'); font-weight: 700; font-display: swap; }
+@font-face { font-family: 'Bloxwap Sans'; src: url('/brand/BloxwapSans-Variable.other.woff2') format('woff2'); font-weight: 100 900; font-style: normal; font-display: swap; unicode-range: U+374, U+37E, U+385, U+387, U+2103-2109, U+2117-2120, U+212E-2139, U+2150-215F, U+2189, U+2190-21E7, U+2200-22C5, U+2302-23FD, U+2460-24EA, U+2500-25E6, U+2605-26A1, U+2713-2794, U+27E8-27E9, U+27F5-27F7, U+A789; }
+@font-face { font-family: 'Bloxwap Sans'; src: url('/brand/BloxwapSans-Variable.latin.woff2') format('woff2'); font-weight: 100 900; font-style: normal; font-display: swap; unicode-range: U+20-7E, U+A0-24D, U+250-2A7, U+2B0-2E4, U+300-34F, U+374, U+37E, U+387, U+1D2C-1D5B, U+1D9B-1DBE, U+1E00-1EF9, U+2000-2060, U+2070-208E, U+20A1-20BF, U+2113-2116, U+2122, U+212A-212B, U+2160-217F, U+2190, U+2192, U+2194, U+21D2, U+2C6D-2C6F, U+2E2E, U+A78B-A7B0, U+FB00-FB06, U+FEFF; }
+@font-face { font-family: 'Bloxwap Mono'; src: url('/brand/BloxwapMono-Variable.latin.woff2') format('woff2'); font-weight: 100 900; font-style: normal; font-display: swap; unicode-range: U+20-7E, U+A0-24D, U+250-2A7, U+2B0-2E4, U+300-34F, U+374, U+37E, U+387, U+1D2C-1D5B, U+1D9B-1DBE, U+1E00-1EF9, U+2000-2060, U+2070-208E, U+20A1-20BF, U+2113-2116, U+2122, U+212A-212B, U+2160-217F, U+2190, U+2192, U+2194, U+21D2, U+2C6D-2C6F, U+2E2E, U+A78B-A7B0, U+FB00-FB06, U+FEFF; }
+@font-face { font-family: 'Space Grotesk'; src: url('/brand/SpaceGrotesk-Bold.woff2') format('woff2'); font-weight: 700; font-display: swap; }
 :root { font-family: 'Bloxwap Sans', system-ui, sans-serif; color: var(--foreground); background: var(--background); font-synthesis: none; --green: var(--bloxwap-green); }
 * { box-sizing: border-box; }
 html, body, #root { margin: 0; min-width: 320px; height: 100%; }

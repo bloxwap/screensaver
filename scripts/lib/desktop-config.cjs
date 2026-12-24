@@ -65,6 +65,7 @@ function desktopConfig(input = {}, environment = process.env) {
     files: ['dist/**/*', 'desktop/**/*.cjs', '!desktop/**/*.test.cjs', 'desktop/edition.json', 'package.json'],
     extraMetadata: { name: options.identity, productName: options.productName, screensaverAsset: options.asset.symbol },
     asar: true,
+    electronLanguages: ['en-US'],
     afterPack: path.join(options.projectRoot, 'scripts/verify-desktop.cjs'),
     npmRebuild: false,
     publish: null,

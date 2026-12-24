@@ -1,7 +1,7 @@
 import { lazy, Suspense, useEffect, useMemo, useRef, useState } from 'react';
 import NumberFlow from '@number-flow/react';
-import { QRCodeSVG } from 'qrcode.react';
 import type { InstallPrompt } from './components/InstallDialog';
+import { TradeQrCode } from './components/TradeQrCode';
 import { getAsset, type Asset } from './assets';
 import { feedStatus } from './market/model';
 import { useMarket } from './market/use-market';
@@ -46,10 +46,7 @@ function AssetScreensaver({ asset, nativeHost, nativePreview }: { asset: Asset; 
     ? new URL('../', location.href).href
     : 'https://bloxwap.github.io/screensaver/'}#${asset.slug}`;
 
-  const qrCode = useMemo(
-    () => <QRCodeSVG value={asset.tradeUrl} size={410} marginSize={2} level="Q" boostLevel={false} bgColor="#0a0a0a" fgColor="#ffffff" title={`Open ${asset.name} on Bloxwap`} />,
-    [asset.tradeUrl, asset.name],
-  );
+  const qrCode = useMemo(() => <TradeQrCode asset={asset} />, [asset]);
 
   useEffect(() => { document.title = `Bloxwap Screensaver · ${asset.name}`; }, [asset.name]);
 

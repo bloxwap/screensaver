@@ -18,7 +18,8 @@ function verifyDesktopArchive(archive, expected) {
     'package.json', 'desktop/edition.json', 'desktop/main.cjs', 'desktop/preload.cjs',
     'desktop/edition.cjs', 'desktop/idle.cjs', 'dist/index.html', 'dist/third-party-notices.txt',
     'dist/trayTemplate.png', `dist/brand/${expected.asset.symbol}.svg`,
-    'dist/brand/BloxwapSans-Variable.woff2', 'dist/brand/BloxwapMono-Variable.woff2',
+    'dist/brand/BloxwapSans-Variable.latin.woff2', 'dist/brand/BloxwapSans-Variable.other.woff2',
+    'dist/brand/BloxwapMono-Variable.latin.woff2',
   ];
   for (const file of required) {
     if (!files.has(file)) throw new Error(`Packaged ${expected.asset.symbol} app is missing ${file}.`);

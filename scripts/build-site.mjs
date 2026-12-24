@@ -82,7 +82,11 @@ export async function main() {
   // Stage after the Next export so it cannot delete or rewrite the Vite application.
   await rm(resolve(output, 'preview'), { recursive: true, force: true });
   await Promise.all([
-    cp(resolve(root, 'dist'), resolve(output, 'preview'), { recursive: true, dereference: true }),
+    cp(resolve(root, 'dist'), resolve(output, 'preview'), {
+      recursive: true,
+      dereference: true,
+      filter: (file) => !file.endsWith('/trayTemplate.png') && !file.endsWith('\\trayTemplate.png'),
+    }),
     writeFile(resolve(output, 'releases.json'), `${JSON.stringify(release, null, 2)}\n`),
     writeFile(resolve(output, '_build.json'), `${JSON.stringify({ basePath, version: release.version, releaseTag: release.tag }, null, 2)}\n`),
     writeFile(resolve(output, '.nojekyll'), ''),
