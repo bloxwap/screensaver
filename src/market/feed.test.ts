@@ -274,12 +274,18 @@ test('re-entrant stop during watchdog publish aborts subsequent reconnect and hi
 test('default Hyperliquid transports and standalone method wrappers initialize without network access', async (t) => {
   const restore = browserGlobals();
   const prevFetch = globalThis.fetch;
-  const prevWebSocket = globalThis.WebSocket;
+  const prevWebSocket = Object.getOwnPropertyDescriptor(globalThis, 'WebSocket');
   let fetchCalled = 0;
   let wsConstructed = 0;
   let wsClosed = 0;
+  let resolveFetch!: () => void;
+  const fetchStarted = new Promise<void>((resolve) => { resolveFetch = resolve; });
+  let resolveHistory!: () => void;
+  const historyEmitted = new Promise<void>((resolve) => { resolveHistory = resolve; });
+  let stop = () => {};
   globalThis.fetch = (async () => {
     fetchCalled++;
+    resolveFetch();
     return new Response('[]', { status: 200, headers: { 'content-type': 'application/json' } });
   }) as typeof fetch;
   class FakeWebSocket extends EventTarget {
@@ -303,19 +309,25 @@ test('default Hyperliquid transports and standalone method wrappers initialize w
   }
   Object.defineProperty(globalThis, 'WebSocket', { configurable: true, writable: true, value: FakeWebSocket });
   t.after(() => {
+    stop();
     globalThis.fetch = prevFetch;
-    Object.defineProperty(globalThis, 'WebSocket', { configurable: true, writable: true, value: prevWebSocket });
+    if (prevWebSocket) Object.defineProperty(globalThis, 'WebSocket', prevWebSocket);
+    else Reflect.deleteProperty(globalThis, 'WebSocket');
     restore();
   });
 
   const snapshots: MarketSnapshot[] = [];
-  const stop = startMarketFeed((snapshot) => snapshots.push(snapshot));
-  await new Promise((resolve) => setTimeout(resolve, 10));
+  stop = startMarketFeed((snapshot) => {
+    snapshots.push(snapshot);
+    if (snapshots.length >= 2) resolveHistory();
+  });
+  await fetchStarted;
+  await historyEmitted;
   stop();
   assert.equal(wsConstructed, 1);
   assert.ok(wsClosed >= 1);
   assert.equal(fetchCalled, 1);
-  assert.ok(snapshots.length >= 1);
+  assert.ok(snapshots.length >= 2);
 });
 
 test('repeated disconnects do not leak retry timers and malformed payloads or nullish assets do not crash', (t) => {
@@ -332,7 +344,9 @@ test('repeated disconnects do not leak retry timers and malformed payloads or nu
   (globalThis as unknown as { clearTimeout: (id: number) => void }).clearTimeout = (id: number) => {
     pending.delete(id);
   };
+  let stop = () => {};
   t.after(() => {
+    stop();
     globalThis.setTimeout = origSetTimeout;
     globalThis.clearTimeout = origClearTimeout;
     restore();
@@ -340,7 +354,7 @@ test('repeated disconnects do not leak retry timers and malformed payloads or nu
 
   const events = new EventTarget();
   let bookListener: BookListener | undefined;
-  const stop = startMarketFeed(() => {}, null as unknown as Parameters<typeof startMarketFeed>[1], {
+  stop = startMarketFeed(() => {}, null as unknown as Parameters<typeof startMarketFeed>[1], {
     info: { candleSnapshot: () => new Promise(() => {}) },
     createTransport: () => ({ events, close: () => {} } as unknown as WebSocketTransport),
     createSubscriptions: () => ({

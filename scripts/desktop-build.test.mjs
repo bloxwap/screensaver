@@ -194,7 +194,7 @@ test('post-pack verification accepts Windows/POSIX archive listings and rejects 
 
   // Restore valid archive and exercise afterPack hook for Linux layout, macOS rejection, and ID mismatch.
   await writeFile(pkgPath, JSON.stringify(originalPkg));
-  const validOptions = desktopOptions({ asset: 'ETH', platform: 'linux', arch: 'x64' });
+  const validOptions = desktopOptions({ asset: 'ETH', platform: 'linux', arch: 'x64' }, {});
   const realPkg = JSON.parse(await readFile(path.resolve('package.json'), 'utf8'));
   await writeFile(pkgPath, JSON.stringify({ ...originalPkg, version: realPkg.version }));
   const linuxOut = path.join(projectRoot, 'out-linux');
@@ -217,35 +217,51 @@ test('post-pack verification accepts Windows/POSIX archive listings and rejects 
   }), /application ID differs/);
 });
 
+function isolateDesktopEnv(t) {
+  const savedEnv = { ...process.env };
+  t.after(() => {
+    for (const key of Object.keys(process.env)) if (!(key in savedEnv)) delete process.env[key];
+    Object.assign(process.env, savedEnv);
+  });
+  for (const key of Object.keys(process.env)) {
+    if (/^(?:SCREENSAVER_|(?:WIN_)?CSC_|APPLE_|AZURE_)/.test(key)) delete process.env[key];
+  }
+}
+
 test('desktop-config defaults, platform mapping, version validation, and stage-desktop CLI', async (t) => {
+  isolateDesktopEnv(t);
   assert.equal(nativePlatform('darwin'), 'macos');
   assert.equal(nativePlatform('win32'), 'windows');
   assert.equal(nativePlatform('linux'), 'linux');
   assert.throws(() => nativePlatform('freebsd'), /Unsupported desktop build host/);
 
   // Defaults from process/environment and asset object form.
-  const defaults = desktopOptions();
+  const hostPlatform = nativePlatform();
+  const defaults = SUPPORTED_ARCHITECTURES[hostPlatform]?.includes(process.arch)
+    ? desktopOptions()
+    : desktopOptions({ platform: 'linux', arch: 'x64' }, {});
   assert.equal(defaults.asset.symbol, 'BTC');
-  const fromObject = desktopOptions({ asset: { symbol: 'SOL' }, platform: 'linux', arch: 'x64' });
+  assert.equal(defaults.channel, 'preview');
+  const fromObject = desktopOptions({ asset: { symbol: 'SOL' }, platform: 'linux', arch: 'x64' }, {});
   assert.equal(fromObject.asset.symbol, 'SOL');
   const fromEnv = desktopOptions({}, { SCREENSAVER_ASSET: 'ETH', SCREENSAVER_PLATFORM: 'linux', SCREENSAVER_ARCH: 'x64', SCREENSAVER_RELEASE_CHANNEL: 'stable' });
   assert.equal(fromEnv.asset.symbol, 'ETH');
   assert.equal(fromEnv.channel, 'stable');
-  assert.equal(desktopConfig({ asset: 'ETH', platform: 'linux', arch: 'x64' }).appId, 'com.bloxwap.screensaver.ethereum');
-  assert.throws(() => desktopOptions({ asset: 'BTC', platform: 'linux', arch: 'x64', channel: 'nightly' }), /Unsupported desktop release channel/);
+  assert.equal(desktopConfig({ asset: 'ETH', platform: 'linux', arch: 'x64' }, {}).appId, 'com.bloxwap.screensaver.ethereum');
+  assert.throws(() => desktopOptions({ asset: 'BTC', platform: 'linux', arch: 'x64', channel: 'nightly' }, {}), /Unsupported desktop release channel/);
 
   // Invalid package version and unpinned Electron version validation.
   const badRoot = await fixture(t);
   await writeFile(path.join(badRoot, 'package.json'), JSON.stringify({ version: 'not-semver', devDependencies: { electron: '45.0.0' } }));
-  assert.throws(() => desktopOptions({ projectRoot: badRoot, platform: 'linux', arch: 'x64' }), /valid release version/);
+  assert.throws(() => desktopOptions({ projectRoot: badRoot, platform: 'linux', arch: 'x64' }, {}), /valid release version/);
   await writeFile(path.join(badRoot, 'package.json'), JSON.stringify({ version: '1.2.3', devDependencies: { electron: '^45.0.0' } }));
-  assert.throws(() => desktopOptions({ projectRoot: badRoot, platform: 'linux', arch: 'x64' }), /Pin the Electron devDependency/);
+  assert.throws(() => desktopOptions({ projectRoot: badRoot, platform: 'linux', arch: 'x64' }, {}), /Pin the Electron devDependency/);
 
   // stage-desktop main() success and failure paths in-process.
   const goodRoot = await fixture(t);
   const staged = await stageMain(['--asset', 'BTC', '--platform', 'linux', '--arch', 'x64'], { projectRoot: goodRoot });
   assert.equal(staged.asset.symbol, 'BTC');
-  await assert.rejects(stageMain(['--platform', 'macos']), /native \.saver bundle/);
+  await assert.rejects(stageMain(['--platform', 'macos', '--arch', 'arm64']), /native \.saver bundle/);
 
   // cli.mjs runMain / isMainModule coverage (matching, non-matching, missing entry, Error & non-Error rejections).
   const fakeEntry = path.resolve('scripts/stage-desktop.mjs');
@@ -258,20 +274,17 @@ test('desktop-config defaults, platform mapping, version validation, and stage-d
   assert.equal(await runMain(fakeUrl, async () => { ran = true; }, fakeEntry), true);
   assert.equal(ran, true);
   const prevExitCode = process.exitCode;
+  t.after(() => { process.exitCode = prevExitCode; });
   assert.equal(await runMain(fakeUrl, async () => { throw new Error('cli error'); }, fakeEntry), true);
   assert.equal(process.exitCode, 1);
   process.exitCode = 0;
   assert.equal(await runMain(fakeUrl, async () => { throw 'plain string failure'; }, fakeEntry), true);
   assert.equal(process.exitCode, 1);
-  process.exitCode = prevExitCode ?? 0;
+  process.exitCode = prevExitCode;
 });
 
 test('desktop-build orchestrates help, dry-run, renderer builds, macOS native builds, and Electron packaging', async (t) => {
-  const savedEnv = { ...process.env };
-  t.after(() => {
-    for (const key of Object.keys(process.env)) if (!(key in savedEnv)) delete process.env[key];
-    Object.assign(process.env, savedEnv);
-  });
+  isolateDesktopEnv(t);
 
   await buildDesktop(['--help']);
   await buildDesktop(['--asset', 'BTC', '--platform', 'linux', '--arch', 'x64', '--dry-run']);

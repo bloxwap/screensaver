@@ -52,13 +52,15 @@ for (const isPreview of [false, true]) {
     await page.goto('/?asset=BTC');
     await expect(page.locator('.screensaver')).toHaveAttribute('data-host', 'native');
     await expect(page.locator('.screensaver')).toHaveAttribute('data-asset', 'SOL');
-    await page.waitForLoadState('networkidle');
+    await page.waitForLoadState('load');
+    await page.evaluate(() => new Promise<void>((resolve) => requestAnimationFrame(() => setTimeout(resolve, 0))));
     await expect(page.locator('link[rel="manifest"]')).toHaveCount(0);
     expect(await page.evaluate(async () => (await navigator.serviceWorker.getRegistrations()).length)).toBe(0);
     expect(await page.evaluate(() => navigator.serviceWorker.controller)).toBeNull();
     await page.reload();
     await expect(page.locator('.screensaver')).toHaveAttribute('data-asset', 'SOL');
-    await page.waitForLoadState('networkidle');
+    await page.waitForLoadState('load');
+    await page.evaluate(() => new Promise<void>((resolve) => requestAnimationFrame(() => setTimeout(resolve, 0))));
     await expect(page.locator('link[rel="manifest"]')).toHaveCount(0);
     expect(await page.evaluate(async () => (await navigator.serviceWorker.getRegistrations()).length)).toBe(0);
   });

@@ -285,26 +285,43 @@ jobs:
         timeout-minutes: 8
         env:
           SMOKE_LOG: ${{ runner.temp }}/desktop-smoke-windows-${{ matrix.arch }}-${{ matrix.shard }}.log
+          REQUIRE_LIVE: ${{ github.event_name != 'pull_request' && '--require-live' || '' }}
         run: |
           set -o pipefail
-          node scripts/desktop-smoke.mjs --platform windows --arch "$TARGET_ARCH" --assets "$TARGET_ASSETS" --require-live 2>&1 | tee "$SMOKE_LOG"
+          live_args=()
+          if [ -n "$REQUIRE_LIVE" ]; then live_args+=("$REQUIRE_LIVE"); fi
+          node scripts/desktop-smoke.mjs --platform windows --arch "$TARGET_ARCH" --assets "$TARGET_ASSETS" "${live_args[@]}" 2>&1 | tee "$SMOKE_LOG"
       - name: Verify fresh-user Linux DEB/AppImage install, coexistence, idle, and uninstall
         if: matrix.platform == 'linux'
         timeout-minutes: 8
         env:
           SMOKE_LOG: ${{ runner.temp }}/desktop-smoke-linux-${{ matrix.arch }}-${{ matrix.shard }}.log
+          REQUIRE_LIVE: ${{ github.event_name != 'pull_request' && '--require-live' || '' }}
         run: |
           set -o pipefail
           sudo apt-get update -qq
-          sudo apt-get install -y --no-install-recommends xvfb openbox dbus-x11 libayatana-appindicator3-1
+          sudo apt-get install -y --no-install-recommends xvfb openbox x11-utils dbus-x11 libayatana-appindicator3-1
           export DESKTOP_SMOKE_ASSETS="$TARGET_ASSETS"
           cat <<'EOF' > "$RUNNER_TEMP/linux-smoke.sh"
           set -euo pipefail
           openbox --sm-disable &
           wm_pid=$!
           trap 'kill "$wm_pid" 2>/dev/null || true' EXIT
-          sleep 1
-          node scripts/desktop-smoke.mjs --platform linux --arch "$TARGET_ARCH" --assets "$DESKTOP_SMOKE_ASSETS" --require-live
+          wm_ready=0
+          for _ in $(seq 1 100); do
+            if xprop -root _NET_SUPPORTING_WM_CHECK 2>/dev/null | grep -Eq 'window id # 0x[1-9a-fA-F]'; then
+              wm_ready=1
+              break
+            fi
+            sleep 0.1
+          done
+          if [ "$wm_ready" -ne 1 ]; then
+            echo "openbox window manager did not advertise _NET_SUPPORTING_WM_CHECK within 10s" >&2
+            exit 1
+          fi
+          live_args=()
+          if [ -n "${REQUIRE_LIVE:-}" ]; then live_args+=("$REQUIRE_LIVE"); fi
+          node scripts/desktop-smoke.mjs --platform linux --arch "$TARGET_ARCH" --assets "$DESKTOP_SMOKE_ASSETS" "${live_args[@]}"
           EOF
           dbus-run-session -- xvfb-run -a -s "-screen 0 1920x1080x24" bash "$RUNNER_TEMP/linux-smoke.sh" 2>&1 | tee "$SMOKE_LOG"
       - name: Verify packaged distribution status

@@ -1,41 +1,103 @@
-import { expect, test, type Page } from '@playwright/test';
+import { expect, test, type Page, type WebSocketRoute } from '@playwright/test';
 
-async function mockMarket(page: Page, options: { stale?: boolean; historyFails?: boolean; symbol?: string; price?: number } = {}) {
+type MockSubscription = { type: string; coin?: string };
+type MockSocketEntry = { socket: WebSocketRoute; subscriptions: MockSubscription[]; closed: boolean };
+
+async function mockMarket(page: Page, options: {
+  stale?: boolean; historyFails?: boolean; symbol?: string; price?: number; now?: () => number;
+} = {}) {
   const symbol = options.symbol ?? 'BTC';
   const price = options.price ?? 67001.5;
-  const subscriptions: { type: string; coin?: string }[] = [];
+  const now = options.now ?? (() => Date.now());
+  const allSubscriptions: MockSubscription[] = [];
   const historySymbols: string[] = [];
-  const sockets: { send: (message: string) => void }[] = [];
-  const sendBook = (price: number, time = Date.now(), coin = symbol) => {
-    for (const socket of sockets) socket.send(JSON.stringify({ channel: 'l2Book', data: {
-      coin, time, levels: [[{ px: String(price - 0.5), sz: '1', n: 1 }], [{ px: String(price + 0.5), sz: '1', n: 1 }]],
-    } }));
+  const socketEntries: MockSocketEntry[] = [];
+  let socketOpens = 0;
+  let socketCloses = 0;
+  let lastTimestamp = 0;
+  const resolveTimestamp = (time?: number) => {
+    if (time !== undefined) {
+      lastTimestamp = Math.max(lastTimestamp, time);
+      return time;
+    }
+    const next = Math.max(now(), lastTimestamp + 1);
+    lastTimestamp = next;
+    return next;
+  };
+  const sendBookTo = (targets: MockSocketEntry[], nextPrice: number, time?: number, coin = symbol) => {
+    const timestamp = resolveTimestamp(time);
+    const payload = JSON.stringify({ channel: 'l2Book', data: {
+      coin, time: timestamp, levels: [[{ px: String(nextPrice - 0.5), sz: '1', n: 1 }], [{ px: String(nextPrice + 0.5), sz: '1', n: 1 }]],
+    } });
+    for (const entry of targets) {
+      if (!entry.closed) entry.socket.send(payload);
+    }
+  };
+  const sendBook = (nextPrice: number, time?: number, coin = symbol) => {
+    sendBookTo(socketEntries, nextPrice, time, coin);
   };
   await page.route('https://api.hyperliquid.xyz/info', async (route) => {
     const request = route.request().postDataJSON();
     if (request.type === 'candleSnapshot') historySymbols.push(request.req.coin);
     if (options.historyFails) { await route.fulfill({ status: 503, body: 'Unavailable' }); return; }
-    const now = Date.now();
+    const current = now();
     await route.fulfill({ json: Array.from({ length: 60 }, (_, i) => ({
-      s: symbol, i: '1m', t: now - (61 - i) * 60_000, T: now - (60 - i) * 60_000 - 1,
+      s: symbol, i: '1m', t: current - (61 - i) * 60_000, T: current - (60 - i) * 60_000 - 1,
       o: String(price), h: String(price * 1.002), l: String(price * 0.998), c: String(price * (0.9985 + i * 0.00003 + Math.sin(i * 1.7) * 0.0004)), v: '10', n: 10,
     })) });
   });
   await page.routeWebSocket('wss://api.hyperliquid.xyz/ws', (socket) => {
-    sockets.push(socket);
+    const entry: MockSocketEntry = { socket, subscriptions: [], closed: false };
+    socketEntries.push(entry);
+    socketOpens += 1;
+    socket.onClose(() => {
+      if (!entry.closed) {
+        entry.closed = true;
+        socketCloses += 1;
+      }
+    });
     socket.onMessage((raw) => {
       const message = JSON.parse(String(raw));
       if (message.method === 'ping') { socket.send(JSON.stringify({ channel: 'pong' })); return; }
       if (message.method !== 'subscribe') return;
-      subscriptions.push(message.subscription);
+      entry.subscriptions.push(message.subscription);
+      allSubscriptions.push(message.subscription);
       socket.send(JSON.stringify({ channel: 'subscriptionResponse', data: message }));
-      if (message.subscription.type === 'l2Book') sendBook(price, Date.now() - (options.stale ? 60_000 : 0));
+      if (message.subscription.type === 'l2Book') {
+        const initialTime = options.stale ? now() - 60_000 : undefined;
+        sendBookTo([entry], price, initialTime);
+      }
     });
   });
-  return { sendBook, subscriptions, historySymbols, close: () => {
-    sockets.forEach((socket) => (socket as unknown as { close: () => void }).close());
-    sockets.length = 0;
-  } };
+  return {
+    sendBook,
+    allSubscriptions,
+    historySymbols,
+    get activeSubscriptions() {
+      const latestOpen = [...socketEntries].reverse().find((entry) => !entry.closed);
+      return (latestOpen ?? socketEntries.at(-1))?.subscriptions ?? [];
+    },
+    get socketSubscriptions() {
+      return socketEntries.map((entry) => entry.subscriptions);
+    },
+    get socketOpens() { return socketOpens; },
+    get socketCloses() { return socketCloses; },
+    close: () => {
+      for (const entry of socketEntries) {
+        if (!entry.closed) {
+          entry.closed = true;
+          socketCloses += 1;
+          entry.socket.close();
+        }
+      }
+    },
+  };
+}
+
+async function revealControls(page: Page, x = 40, y = 100) {
+  await page.mouse.move(x, y);
+  await page.mouse.move(x + 1, y + 1);
+  await expect(page.locator('.display-controls')).toHaveCSS('opacity', '1');
 }
 
 async function mockPlatform(page: Page, userAgent: string, platform: string, maxTouchPoints = 0) {
@@ -49,7 +111,7 @@ async function mockPlatform(page: Page, userAgent: string, platform: string, max
 async function openInstallDialog(page: Page) {
   await mockMarket(page);
   await page.goto('/');
-  await page.mouse.move(40, 100);
+  await revealControls(page);
   await page.getByRole('button', { name: /Install/ }).click();
   await expect(page.getByRole('dialog')).toBeVisible();
 }
@@ -68,14 +130,14 @@ test('SDK updates price and chart, QR points to BTC, and install controls work',
   await expect(page.locator('.masthead')).toHaveCSS('opacity', '1');
   await expect(page.locator('.display-controls')).toHaveCSS('opacity', '0');
   expect(await page.getByTestId('price').evaluate(el => parseFloat(getComputedStyle(el).fontSize))).toBeGreaterThanOrEqual(28);
-  feed.sendBook(67025.5, Date.now() + 1_000);
+  feed.sendBook(67025.5);
   await expect(page.getByTestId('price')).toHaveAttribute('aria-label', 'Bitcoin 67025.50 US dollars');
   await expect(page.getByTestId('header-price')).toHaveAttribute('data-price', '67025.50');
   // A delayed network frame cannot move the display backwards.
   feed.sendBook(1, Date.now() - 10_000);
   await expect(page.getByTestId('price')).toHaveAttribute('aria-label', 'Bitcoin 67025.50 US dollars');
   await expect(page.getByTestId('header-price')).toHaveAttribute('data-price', '67025.50');
-  await page.mouse.move(40, 100);
+  await revealControls(page);
   await page.getByRole('button', { name: '1H', exact: true }).click();
   await expect(page.getByRole('region', { name: /last 60 minutes/ })).toBeVisible();
   await expect(page.getByRole('button', { name: '1H', exact: true })).toHaveAttribute('aria-pressed', 'true');
@@ -87,12 +149,14 @@ test('SDK updates price and chart, QR points to BTC, and install controls work',
   await expect(page.locator('.asset-symbol')).toHaveText('Bitcoin');
   await expect(page.locator('.asset-symbol')).toHaveCSS('border-right-width', '0px');
   expect(await page.locator('.asset-symbol').evaluate(el => getComputedStyle(el, '::after').content)).toContain('•');
+  await revealControls(page);
   await page.getByRole('button', { name: 'Live', exact: true }).click();
   await expect(page.getByRole('region', { name: /live view/ })).toBeVisible();
+  await revealControls(page);
   await page.getByRole('button', { name: /Install/ }).click();
   await expect(page.getByRole('dialog')).toBeVisible();
   await expect(page.locator('.install-options')).toHaveCount(0);
-  await page.screenshot({ path: `test-results/${info.project.name}-install.png` });
+  await page.screenshot({ path: info.outputPath('install.png') });
   await page.getByRole('button', { name: 'Close installation instructions' }).click();
   await expect(page.getByRole('dialog')).toHaveCount(0);
   const viewport = page.viewportSize()!;
@@ -107,11 +171,12 @@ test('SDK updates price and chart, QR points to BTC, and install controls work',
   await page.evaluate(async () => {
     await Promise.allSettled((document.querySelector('number-flow-react')?.shadowRoot?.getAnimations() ?? []).map((animation) => animation.finished));
   });
-  await page.screenshot({ path: `test-results/${info.project.name}-screensaver.png` });
+  await page.screenshot({ path: info.outputPath('screensaver.png') });
   expect(errors).toEqual([]);
 });
 
 test('QR frame corners are concentric and the pattern stays unclipped at every layout', async ({ page }, info) => {
+  await page.emulateMedia({ reducedMotion: 'reduce' });
   await mockMarket(page);
   await page.goto('/');
   for (const viewport of [
@@ -152,16 +217,18 @@ test('QR frame corners are concentric and the pattern stays unclipped at every l
     expect(geometry.bottom).toBeLessThanOrEqual(viewport.height);
     await expect(page.locator('.qr-code svg path').first()).toHaveAttribute('fill', '#0a0a0a');
     await expect(page.locator('.qr-code svg path').nth(1)).toHaveAttribute('fill', '#ffffff');
-    await page.locator('.qr-code').screenshot({ path: `test-results/${info.project.name}-qr-${viewport.width}.png`, scale: 'css' });
-    await page.locator('.qr-link').screenshot({ path: `test-results/${info.project.name}-qr-card-${viewport.width}.png`, scale: 'css' });
+    await page.locator('.qr-code').screenshot({ path: info.outputPath(`qr-${viewport.width}.png`), scale: 'css', animations: 'disabled' });
+    await page.locator('.qr-link').screenshot({ path: info.outputPath(`qr-card-${viewport.width}.png`), scale: 'css', animations: 'disabled' });
   }
 });
 
 for (const reducedMotion of ['no-preference', 'reduce'] as const) {
   test(`price jumps keep the trail attached to the pill with ${reducedMotion} motion`, async ({ page }) => {
+    const baseTime = 1_800_000_000_000;
     await page.emulateMedia({ reducedMotion });
-    await page.clock.install();
-    const feed = await mockMarket(page);
+    await page.clock.install({ time: baseTime });
+    await page.clock.pauseAt(baseTime);
+    const feed = await mockMarket(page, { now: () => baseTime });
     await page.route('https://api.hyperliquid.xyz/info', (route) => route.fulfill({ json: [] }));
     await page.addInitScript(() => {
       type Frame = { points: number[][]; pillX: number; pillY: number };
@@ -189,12 +256,11 @@ for (const reducedMotion of ['no-preference', 'reduce'] as const) {
     });
     await page.goto('/');
     await expect(page.getByTestId('header-price')).toHaveAttribute('data-price', '67001.50');
-    await page.clock.pauseAt(await page.evaluate(() => Date.now() + 1_000));
     await page.clock.runFor(400);
     await page.evaluate(() => { (window as unknown as { __trailFrames: unknown[] }).__trailFrames = []; });
     // The final update also adds a digit, changing the animated pill's width.
-    for (const price of [67_101.5, 67_151.5, 100_001.5]) {
-      feed.sendBook(price, await page.evaluate(() => Date.now()));
+    for (const [index, price] of [67_101.5, 67_151.5, 100_001.5].entries()) {
+      feed.sendBook(price, baseTime + 400 + index * 80);
       await expect(page.getByTestId('header-price')).toHaveAttribute('data-price', price.toFixed(2));
       await page.clock.runFor(80);
     }
@@ -248,7 +314,7 @@ test('Android installation acceptance announces status and restores trigger focu
     });
     window.dispatchEvent(event);
   });
-  await page.mouse.move(40, 100);
+  await revealControls(page);
   const trigger = page.getByRole('button', { name: /Install/ });
   await trigger.click();
   await page.getByRole('button', { name: 'Install for Android', exact: true }).click();
@@ -271,7 +337,7 @@ test('Android installation dismissal keeps a useful status and dialog focus', as
     });
     window.dispatchEvent(event);
   });
-  await page.mouse.move(40, 100);
+  await revealControls(page);
   await page.getByRole('button', { name: /Install/ }).click();
   await page.getByRole('button', { name: 'Install for Android', exact: true }).click();
   const dialog = page.getByRole('dialog');
@@ -305,7 +371,7 @@ test('desktop settings use dialog semantics, restore focus, and close only on a 
   });
   await mockMarket(page);
   await page.goto('/');
-  await page.mouse.move(40, 100);
+  await revealControls(page);
   const trigger = page.getByRole('button', { name: /Settings/ });
   await trigger.click();
   const dialog = page.getByRole('dialog', { name: 'Screensaver settings' });
@@ -322,6 +388,7 @@ test('desktop settings use dialog semantics, restore focus, and close only on a 
   await page.getByRole('button', { name: 'Close settings' }).click();
   await expect(dialog).toHaveCount(0);
   await expect(trigger).toBeFocused();
+  await revealControls(page);
   await trigger.click();
   await page.mouse.click(0, 0);
   await expect(dialog).toHaveCount(0);
@@ -357,7 +424,7 @@ test('full-screen grid flows left and reduced motion disables it', async ({ page
   expect(motion.height).toBe(motion.viewportHeight);
   await expect(page.locator('.masthead')).toHaveCSS('opacity', '1');
   await expect(page.locator('.display-controls')).toHaveCSS('opacity', '0');
-  await page.screenshot({ path: `test-results/${info.project.name}-idle.png` });
+  await page.screenshot({ path: info.outputPath('idle.png') });
   await page.emulateMedia({ reducedMotion: 'reduce' });
   await expect(grid).toHaveCSS('animation-name', 'none');
   await expect(grid).toHaveCSS('will-change', 'auto');
@@ -381,7 +448,7 @@ test('reduced transparency keeps materials opaque and removes backdrop filters',
     reference.remove();
     return elements.every((element) => getComputedStyle(element).backgroundColor === background);
   })).toBe(true);
-  await page.mouse.move(40, 100);
+  await revealControls(page);
   await page.getByRole('button', { name: /Install/ }).click();
   const dialog = page.getByRole('dialog');
   await expect(dialog).toBeVisible();
@@ -398,8 +465,7 @@ test('narrow screens keep the header, controls, and QR card in bounds', async ({
   expect(asset!.x).toBeGreaterThanOrEqual(0);
   expect(asset!.x + asset!.width).toBeLessThanOrEqual(status!.x);
   expect(status!.x + status!.width).toBeLessThanOrEqual(320);
-  await page.mouse.move(160, 300);
-  await expect(page.locator('.display-controls')).toHaveCSS('opacity', '1');
+  await revealControls(page, 160, 300);
   const controls = await page.locator('.display-controls').boundingBox();
   const qr = await page.locator('.qr-link').boundingBox();
   expect(controls!.x).toBeGreaterThanOrEqual(0);
@@ -464,7 +530,7 @@ test('selected chart window retains a forced-colors indicator', async ({ page })
   await page.emulateMedia({ forcedColors: 'active' });
   await mockMarket(page);
   await page.goto('/');
-  await page.mouse.move(40, 100);
+  await revealControls(page);
   const selected = page.getByRole('button', { name: '1H', exact: true });
   await selected.click();
   await expect(selected).toHaveAttribute('aria-pressed', 'true');
@@ -489,7 +555,11 @@ test('history failure does not prevent fresh streaming prices', async ({ page })
 });
 
 test('disconnect preserves the last price; reconnect restores streaming', async ({ page }) => {
-  const feed = await mockMarket(page);
+  const baseTime = 1_800_000_000_000;
+  let now = baseTime;
+  await page.clock.install({ time: baseTime });
+  await page.clock.pauseAt(baseTime);
+  const feed = await mockMarket(page, { now: () => now });
   await page.goto('/');
   await expect(page.getByRole('status')).toContainText('Live');
   await expect(page.getByTestId('price')).toHaveAttribute('aria-label', 'Bitcoin 67001.50 US dollars');
@@ -497,9 +567,14 @@ test('disconnect preserves the last price; reconnect restores streaming', async 
   feed.close();
   await expect(page.getByRole('status')).toContainText('Offline');
   await expect(page.getByTestId('price')).toHaveAttribute('aria-label', 'Bitcoin 67001.50 US dollars');
+  const opensBeforeReconnect = feed.socketOpens;
   await page.context().setOffline(false);
-  await expect(page.locator('.screensaver.is-live')).toBeVisible({ timeout: 20_000 });
-  feed.sendBook(67012.5, Date.now() + 1_000);
+  for (let elapsed = 0; elapsed < 6_000 && feed.socketOpens === opensBeforeReconnect; elapsed += 250) {
+    now += 250;
+    await page.clock.runFor(250);
+  }
+  await expect(page.locator('.screensaver.is-live')).toBeVisible();
+  feed.sendBook(67012.5);
   await expect(page.getByTestId('price')).toHaveAttribute('aria-label', 'Bitcoin 67012.50 US dollars');
 });
 
@@ -519,14 +594,15 @@ for (const asset of [
     await expect(page.locator('.asset-pill img')).toHaveAttribute('src', new RegExp(`brand/${asset.symbol}\\.svg$`));
     await expect(page.getByRole('link', { name: `Open ${asset.name} on Bloxwap`, exact: true })).toHaveAttribute('href', `https://bloxwap.app/trade/${asset.symbol}`);
     await expect(page.locator('link[rel="manifest"]')).toHaveAttribute('href', new RegExp(`manifest-${asset.symbol.toLowerCase()}\\.webmanifest$`));
-    await expect.poll(() => feed.subscriptions.filter((entry) => entry.type === 'l2Book').length).toBe(1);
-    expect(feed.subscriptions.map((entry) => entry.coin)).toEqual([asset.symbol]);
+    await expect.poll(() => feed.activeSubscriptions.map((entry) => `${entry.type}:${entry.coin}`)).toEqual([`l2Book:${asset.symbol}`]);
+    expect(feed.allSubscriptions.every((entry) => entry.coin === asset.symbol && entry.type === 'l2Book')).toBe(true);
+    expect(feed.socketSubscriptions.every((entries) => entries.filter((entry) => entry.type === 'l2Book').length <= 1)).toBe(true);
     await expect.poll(() => feed.historySymbols.length).toBeGreaterThan(0);
     expect(new Set(feed.historySymbols)).toEqual(new Set([asset.symbol]));
 
     // A frame for another market must not change this edition's price or identity.
-    feed.sendBook(99999.5, Date.now() + 1_000, asset.symbol === 'BTC' ? 'ETH' : 'BTC');
-    feed.sendBook(asset.price + 1, Date.now() + 2_000);
+    feed.sendBook(99999.5, undefined, asset.symbol === 'BTC' ? 'ETH' : 'BTC');
+    feed.sendBook(asset.price + 1);
     await expect(page.getByTestId('header-price')).toHaveAttribute('data-price', (asset.price + 1).toFixed(2));
     await expect(page.locator('.asset-symbol')).toHaveText(asset.name);
 
@@ -542,7 +618,7 @@ test('unknown asset input safely selects Bitcoin', async ({ page }) => {
   await page.goto('/?asset=../../unlisted');
   await expect(page.locator('.screensaver')).toHaveAttribute('data-asset', 'BTC');
   await expect(page.getByTestId('price')).toHaveAttribute('aria-label', 'Bitcoin 67001.50 US dollars');
-  expect(feed.subscriptions.every((entry) => entry.coin === 'BTC')).toBe(true);
+  expect(feed.allSubscriptions.every((entry) => entry.coin === 'BTC')).toBe(true);
   await expect(page.getByRole('link', { name: 'Open Bitcoin on Bloxwap', exact: true })).toHaveAttribute('href', 'https://bloxwap.app/trade/BTC');
 });
 
@@ -558,7 +634,7 @@ test('changing asset through browser navigation resets the previous display', as
   await expect(page.getByTestId('price')).toHaveAttribute('aria-label', 'Solana 154.25 US dollars');
   await expect(page.locator('.asset-symbol')).toHaveText('Solana');
   await expect(page.locator('.qr-copy')).toContainText('Trade SOL');
-  expect(next.subscriptions.every((entry) => entry.coin === 'SOL')).toBe(true);
+  expect(next.allSubscriptions.every((entry) => entry.coin === 'SOL')).toBe(true);
 });
 
 test('browser previews ignore desktop idle mode and retain visible navigation', async ({ page }) => {
@@ -567,7 +643,7 @@ test('browser previews ignore desktop idle mode and retain visible navigation', 
   await page.goto('/?asset=HYPE&mode=idle');
   await expect(page.locator('.screensaver')).not.toHaveClass(/automatic/);
   await expect(page.getByRole('link', { name: 'Back to screensaver downloads' })).toHaveAttribute('href', 'https://bloxwap.github.io/screensaver/#hyperliquid');
-  await page.mouse.move(120, 200);
+  await revealControls(page, 120, 200);
   await expect(page.getByRole('navigation', { name: 'Screensaver controls' })).toHaveCSS('opacity', '1');
   const asset = await page.locator('.asset-pill').boundingBox();
   const status = await page.locator('.connection').boundingBox();
@@ -580,11 +656,16 @@ test('page restoration restarts exactly one selected-asset subscription', async 
   const feed = await mockMarket(page, { symbol: 'SOL', price: 154.25 });
   await page.goto('/?asset=SOL');
   await expect(page.getByRole('status')).toContainText('Live');
-  await expect.poll(() => feed.subscriptions.filter((entry) => entry.type === 'l2Book').length).toBe(1);
+  await expect.poll(() => feed.activeSubscriptions.map((entry) => `${entry.type}:${entry.coin}`)).toEqual(['l2Book:SOL']);
+  const closesBeforeHide = feed.socketCloses;
   await page.evaluate(() => dispatchEvent(new PageTransitionEvent('pagehide', { persisted: true })));
+  await expect.poll(() => feed.socketCloses).toBeGreaterThan(closesBeforeHide);
+  const opensBeforeShow = feed.socketOpens;
   await page.evaluate(() => dispatchEvent(new PageTransitionEvent('pageshow', { persisted: true })));
-  await expect.poll(() => feed.subscriptions.filter((entry) => entry.type === 'l2Book').length).toBe(2);
-  expect(feed.subscriptions.every((entry) => entry.coin === 'SOL')).toBe(true);
+  await expect.poll(() => feed.socketOpens).toBeGreaterThan(opensBeforeShow);
+  await expect.poll(() => feed.activeSubscriptions.map((entry) => `${entry.type}:${entry.coin}`)).toEqual(['l2Book:SOL']);
+  expect(feed.allSubscriptions.every((entry) => entry.coin === 'SOL' && entry.type === 'l2Book')).toBe(true);
+  expect(feed.socketSubscriptions.every((entries) => entries.filter((entry) => entry.type === 'l2Book').length <= 1)).toBe(true);
   await expect(page.getByTestId('price')).toHaveAttribute('aria-label', 'Solana 154.25 US dollars');
 });
 
@@ -592,7 +673,7 @@ test('Solana installation links back to the Solana download row', async ({ page 
   await mockPlatform(page, 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7)', 'MacIntel');
   await mockMarket(page, { symbol: 'SOL', price: 154.25 });
   await page.goto('/?asset=SOL');
-  await page.mouse.move(40, 100);
+  await revealControls(page);
   await page.getByRole('button', { name: /Install/ }).click();
   await expect(page.getByRole('heading', { name: 'Keep Solana in view.' })).toBeVisible();
   await expect(page.getByRole('link', { name: 'View downloads for macOS (opens in a new tab)', exact: true })).toHaveAttribute('href', 'https://bloxwap.github.io/screensaver/?platform=macos#solana');
@@ -625,7 +706,7 @@ test('wake lock remains opt-in and recovers when visibility changes during a pen
   await page.goto('/');
   await expect(page.getByRole('status')).toContainText('Live');
   expect(await page.evaluate(() => (window as unknown as { __wake: WakeState }).__wake.requests)).toBe(0);
-  await page.mouse.move(120, 200);
+  await revealControls(page, 120, 200);
   const awake = page.getByRole('button', { name: 'Keep screen awake' });
   await awake.click();
   await expect.poll(() => page.evaluate(() => (window as unknown as { __wake: WakeState }).__wake.requests)).toBe(1);
@@ -644,6 +725,7 @@ test('wake lock remains opt-in and recovers when visibility changes during a pen
   });
   await expect.poll(() => page.evaluate(() => (window as unknown as { __wake: WakeState }).__wake.requests)).toBe(2);
   await expect(awake).toHaveAttribute('aria-pressed', 'true');
+  await revealControls(page, 120, 200);
   await awake.click();
   await expect.poll(() => page.evaluate(() => (window as unknown as { __wake: WakeState }).__wake.secondReleases)).toBe(1);
   await expect(awake).toHaveAttribute('aria-pressed', 'false');
@@ -677,8 +759,9 @@ for (const asset of [
     // Native Settings thumbnails hide the QR at compact sizes; its destination
     // remains edition-specific whenever the QR is shown in a larger preview.
     await expect(page.getByRole('link', { name: `Open ${asset.name} on Bloxwap`, exact: true, includeHidden: true })).toHaveAttribute('href', `https://bloxwap.app/trade/${asset.symbol}`);
-    await expect.poll(() => feed.subscriptions.filter((entry) => entry.type === 'l2Book').length).toBe(1);
-    expect(feed.subscriptions.map((entry) => entry.coin)).toEqual([asset.symbol]);
+    await expect.poll(() => feed.activeSubscriptions.map((entry) => `${entry.type}:${entry.coin}`)).toEqual([`l2Book:${asset.symbol}`]);
+    expect(feed.allSubscriptions.every((entry) => entry.coin === asset.symbol && entry.type === 'l2Book')).toBe(true);
+    expect(feed.socketSubscriptions.every((entries) => entries.filter((entry) => entry.type === 'l2Book').length <= 1)).toBe(true);
 
     // A native bundle's identity must not change through a browser navigation API.
     await page.evaluate((nextAsset) => {
@@ -699,7 +782,9 @@ for (const asset of [
     await expect(page.getByRole('dialog')).toHaveCount(0);
     await expect(page.locator('link[rel="manifest"]')).toHaveCount(0);
     expect(await page.evaluate(() => (window as unknown as { __nativeCalls: { wake: number; fullscreen: number } }).__nativeCalls)).toEqual({ wake: 0, fullscreen: 0 });
-    expect(feed.subscriptions.filter((entry) => entry.type === 'l2Book')).toHaveLength(1);
+    expect(feed.activeSubscriptions.map((entry) => `${entry.type}:${entry.coin}`)).toEqual([`l2Book:${asset.symbol}`]);
+    expect(feed.allSubscriptions.every((entry) => entry.coin === asset.symbol && entry.type === 'l2Book')).toBe(true);
+    expect(feed.socketSubscriptions.every((entries) => entries.filter((entry) => entry.type === 'l2Book').length <= 1)).toBe(true);
   });
 }
 
@@ -711,7 +796,7 @@ test('native-looking URL parameters cannot activate the native host', async ({ p
   await expect(page.locator('.screensaver')).not.toHaveClass(/automatic/);
   await expect(page.getByRole('link', { name: 'Back to screensaver downloads' })).toBeVisible();
   await expect(page.locator('link[rel="manifest"]')).toHaveAttribute('href', /manifest-sol\.webmanifest$/);
-  await page.mouse.move(120, 200);
+  await revealControls(page, 120, 200);
   await expect(page.getByRole('navigation', { name: 'Screensaver controls' })).toHaveCSS('opacity', '1');
   await expect(page.getByRole('button', { name: /Install/ })).toBeVisible();
   await expect(page.getByRole('button', { name: 'Enter full screen' })).toBeVisible();
@@ -778,8 +863,7 @@ test('compact browser previews keep the masthead, controls, and QR usable', asyn
   const qrLink = page.getByRole('link', { name: 'Open Bitcoin on Bloxwap', exact: true });
   await expect(page.locator('.qr-block')).toBeVisible();
   await expect(qrLink).toBeVisible();
-  await page.mouse.move(160, 120);
-  await expect(page.locator('.display-controls')).toHaveCSS('opacity', '1');
+  await revealControls(page, 160, 120);
   const layout = await page.evaluate(() => {
     const bounds = (selector: string) => {
       const rect = document.querySelector(selector)!.getBoundingClientRect();

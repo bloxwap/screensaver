@@ -1,6 +1,9 @@
 const path = require('node:path');
 const { createRequire } = require('node:module');
-const { desktopOptions } = require('./lib/desktop-config.cjs');
+const { desktopOptions, nativePlatform, SUPPORTED_ARCHITECTURES } = require('./lib/desktop-config.cjs');
+
+// Map electron-builder's numeric Arch enum (0=ia32, 1=x64, 2=armv7l, 3=arm64, 4=universal).
+const BUILDER_ARCH_NAMES = new Map([[0, 'ia32'], [1, 'x64'], [2, 'armv7l'], [3, 'arm64'], [4, 'universal']]);
 
 // Resolve through Electron Builder's dependency tree, including nested npm layouts.
 const requireFromBuilder = createRequire(require.resolve('app-builder-lib'));
@@ -46,7 +49,15 @@ async function afterPack(context) {
   if (context.electronPlatformName === 'darwin') {
     throw new Error('Mac distribution uses a native .saver bundle; Electron packaging is not supported on macOS.');
   }
-  const options = desktopOptions({ asset: context.packager.config.extraMetadata.screensaverAsset });
+  const platform = nativePlatform(context.electronPlatformName);
+  const arch = typeof context.arch === 'string'
+    ? context.arch
+    : (BUILDER_ARCH_NAMES.get(context.arch) ?? SUPPORTED_ARCHITECTURES[platform]?.[0]);
+  const options = desktopOptions({
+    asset: context.packager.config.extraMetadata.screensaverAsset,
+    platform,
+    arch,
+  }, {});
   if (context.packager.appInfo.id !== options.appId) throw new Error('Packaged application ID differs from the edition ID.');
   const resources = path.join(context.appOutDir, 'resources');
   verifyDesktopArchive(path.join(resources, 'app.asar'), options);

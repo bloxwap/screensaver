@@ -11,21 +11,32 @@ type Download = { asset: string; platform: string; arch: string; format: string;
 type Manifest = { schemaVersion: number; version: string | null; channel: string; downloads: Download[] };
 
 async function mockPreview(page: Page, symbol: string, price: number) {
-  const subscriptions: string[] = [];
+  const socketSubscriptions: string[][] = [];
+  const allSubscriptions: string[] = [];
   await page.route('https://api.hyperliquid.xyz/info', (route) => route.fulfill({ json: [] }));
   await page.routeWebSocket('wss://api.hyperliquid.xyz/ws', (socket) => {
+    const current: string[] = [];
+    socketSubscriptions.push(current);
     socket.onMessage((raw) => {
       const message = JSON.parse(String(raw));
       if (message.method === 'ping') { socket.send(JSON.stringify({ channel: 'pong' })); return; }
       if (message.method !== 'subscribe') return;
-      subscriptions.push(message.subscription.coin);
+      const key = `${message.subscription.type}:${message.subscription.coin}`;
+      current.push(key);
+      allSubscriptions.push(key);
       socket.send(JSON.stringify({ channel: 'subscriptionResponse', data: message }));
       if (message.subscription.type === 'l2Book') socket.send(JSON.stringify({ channel: 'l2Book', data: {
         coin: symbol, time: Date.now(), levels: [[{ px: String(price - 0.01), sz: '1', n: 1 }], [{ px: String(price + 0.01), sz: '1', n: 1 }]],
       } }));
     });
   });
-  return subscriptions;
+  return {
+    allSubscriptions,
+    socketSubscriptions,
+    get activeSubscriptions() {
+      return socketSubscriptions.at(-1) ?? [];
+    },
+  };
 }
 
 async function expectControlTargets(page: Page, selector: string) {
@@ -73,7 +84,7 @@ test('homepage presents four assets and three operating systems without starting
   expect(await page.locator('.landing-description').evaluate((element) => getComputedStyle(element).animationName)).toBe('none');
   expect(marketRequests).toEqual([]);
   expect(errors).toEqual([]);
-  await page.screenshot({ path: info.outputPath('landing.png'), fullPage: true });
+  await page.screenshot({ path: info.outputPath('landing.png'), fullPage: true, animations: 'disabled' });
 });
 
 test('skip links move focus to landing and documentation main targets', async ({ page }) => {
@@ -177,19 +188,21 @@ test('download cards fit narrow screens and keep preview links keyboard accessib
     // through each card for the keyboard checks above.
     await page.evaluate(() => window.scrollTo(0, 0));
     await expect.poll(() => page.evaluate(() => window.scrollY)).toBe(0);
-    await page.screenshot({ path: info.outputPath(`landing-${width}.png`), fullPage: true });
+    await page.screenshot({ path: info.outputPath(`landing-${width}.png`), fullPage: true, animations: 'disabled' });
   }
 });
 
 for (const asset of assets) {
   test(`${asset.symbol} direct preview loads, reloads, and returns to downloads`, async ({ page, baseURL }, info) => {
-    const subscriptions = await mockPreview(page, asset.symbol, asset.price);
+    const feed = await mockPreview(page, asset.symbol, asset.price);
     const response = await page.goto(`preview/?asset=${asset.symbol}`);
     expect(response?.status()).toBe(200);
     await expect(page.getByTestId('price')).toHaveAttribute('aria-label', `${asset.name} ${asset.price.toFixed(2)} US dollars`);
     await expect(page.getByRole('link', { name: `Open ${asset.name} on Bloxwap`, exact: true })).toHaveAttribute('href', `https://bloxwap.app/trade/${asset.symbol}`);
-    expect(subscriptions).toEqual([asset.symbol]);
-    if (asset.symbol === 'BTC') await page.screenshot({ path: info.outputPath('preview-btc.png'), fullPage: true });
+    await expect.poll(() => feed.activeSubscriptions).toEqual([`l2Book:${asset.symbol}`]);
+    expect(feed.allSubscriptions.every((entry) => entry === `l2Book:${asset.symbol}`)).toBe(true);
+    expect(feed.socketSubscriptions.every((entries) => entries.length <= 1)).toBe(true);
+    if (asset.symbol === 'BTC') await page.screenshot({ path: info.outputPath('preview-btc.png'), fullPage: true, animations: 'disabled' });
     await page.reload();
     await expect(page).toHaveTitle(`Bloxwap Screensaver · ${asset.name}`);
     await expect(page.getByTestId('price')).toHaveAttribute('aria-label', `${asset.name} ${asset.price.toFixed(2)} US dollars`);
@@ -206,23 +219,19 @@ for (const asset of assets) {
   });
 }
 
-test('installation docs support direct navigation, accessible controls, and static search', async ({ page, request, browserName }, info) => {
+test('installation docs support direct navigation, accessible controls, and static search', async ({ page, request }, info) => {
   await page.emulateMedia({ reducedMotion: 'reduce' });
-  if (browserName === 'webkit') {
-    // Headless macOS runners at loginwindow lack an active NSPasteboard session for WebKit.
-    await page.addInitScript(() => {
-      let copied = '';
-      Object.defineProperty(navigator, 'clipboard', {
-        configurable: true,
-        value: {
-          writeText: async (text: string) => { copied = String(text); },
-          readText: async () => copied,
-        },
-      });
+  // Isolate clipboard verification per page so parallel workers and host pasteboard activity cannot interfere.
+  await page.addInitScript(() => {
+    let copied = '';
+    Object.defineProperty(navigator, 'clipboard', {
+      configurable: true,
+      value: {
+        writeText: async (text: string) => { copied = String(text); },
+        readText: async () => copied,
+      },
     });
-  } else {
-    await page.context().grantPermissions(['clipboard-read', 'clipboard-write']);
-  }
+  });
   for (const width of [1440, 390]) {
     await page.setViewportSize({ width, height: 900 });
     const response = await page.goto('docs/installation/');
@@ -230,7 +239,7 @@ test('installation docs support direct navigation, accessible controls, and stat
     await expect(page.getByRole('heading', { level: 1 })).toContainText(/install/i);
     await expectControlTargets(page, '#nd-subnav a, #nd-subnav button, #nd-sidebar a, #nd-sidebar button, #nd-toc a, #nd-page .group\\/heading button, #nd-page figure.shiki button[aria-live], #nd-page .edit-on-github, #nd-page .page-nav > a');
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
-    await page.screenshot({ path: info.outputPath(`docs-${width}.png`), fullPage: true });
+    await page.screenshot({ path: info.outputPath(`docs-${width}.png`), fullPage: true, animations: 'disabled' });
   }
 
   const copy = page.getByRole('button', { name: 'Copy Text', exact: true }).first();
@@ -243,7 +252,7 @@ test('installation docs support direct navigation, accessible controls, and stat
   await searchInput.fill('installation');
   await expect(page.getByRole('listbox')).toContainText('Installation');
   await expectControlTargets(page, '.search-header input, .search-header button, #fd-search-list [role="option"]');
-  await page.screenshot({ path: info.outputPath('docs-search.png'), fullPage: true });
+  await page.screenshot({ path: info.outputPath('docs-search.png'), fullPage: true, animations: 'disabled' });
   await page.keyboard.press('Escape');
   await expect(searchInput).toHaveCount(0);
 
@@ -313,7 +322,7 @@ test('landing and docs reflow at 390px with 200 percent text and reduced motion'
     await expect(page.getByRole('heading', { level: 1 })).toBeVisible();
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
     expect(await page.evaluate(() => getComputedStyle(document.documentElement).scrollBehavior)).toBe('auto');
-    await page.screenshot({ path: info.outputPath(`${name}-390-text200.png`) });
+    await page.screenshot({ path: info.outputPath(`${name}-390-text200.png`), animations: 'disabled' });
   }
 });
 

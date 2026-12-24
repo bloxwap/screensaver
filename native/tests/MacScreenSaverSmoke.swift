@@ -251,17 +251,23 @@ final class NativeSmoke {
     func verifyMarketLifecycle(_ instance: SmokeInstance) async throws {
         guard let webView = instance.webView else { throw SmokeFailure(message: "Missing renderer") }
         let before = try await snapshot(instance)["probe"] as? [String: Any] ?? [:]
-        let created = before["socketsCreated"] as? Int ?? 0
-        try require(created > 0, "\(instance.label): no market subscription attempted")
+        let beforeCreated = before["socketsCreated"] as? Int ?? 0
+        let beforeCloseCalls = before["socketCloseCalls"] as? Int ?? 0
+        let beforeActive = before["socketsActive"] as? Int ?? 0
+        try require(beforeCreated > 0, "\(instance.label): no market subscription attempted")
         _ = try await evaluate("dispatchEvent(new PageTransitionEvent('pagehide', {persisted:true})); true", in: webView)
         try await wait("\(instance.label) market teardown", seconds: 5) {
             let probe = try await self.snapshot(instance)["probe"] as? [String: Any] ?? [:]
-            return (probe["socketCloseCalls"] as? Int ?? 0) >= created
+            let closeCalls = probe["socketCloseCalls"] as? Int ?? 0
+            let active = probe["socketsActive"] as? Int ?? 0
+            return active == 0 && (beforeActive == 0 || closeCalls > beforeCloseCalls)
         }
+        let afterHide = try await snapshot(instance)["probe"] as? [String: Any] ?? [:]
+        let afterHideCreated = afterHide["socketsCreated"] as? Int ?? beforeCreated
         _ = try await evaluate("dispatchEvent(new PageTransitionEvent('pageshow', {persisted:true})); true", in: webView)
         try await wait("\(instance.label) market resume", seconds: 5) {
             let probe = try await self.snapshot(instance)["probe"] as? [String: Any] ?? [:]
-            return (probe["socketsCreated"] as? Int ?? 0) > created
+            return (probe["socketsCreated"] as? Int ?? 0) > afterHideCreated
         }
     }
 

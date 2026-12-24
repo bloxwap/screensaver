@@ -1,5 +1,6 @@
-import { mkdir, readFile, realpath, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises';
 import { spawn } from 'node:child_process';
+import { tmpdir } from 'node:os';
 import { resolve, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
@@ -53,18 +54,21 @@ try {
   }));
   const outputDirectory = resolve(values.output ?? join(root, 'test-results', 'native-macos', `${symbols.join('-').toLowerCase()}-${values.arch}`));
   await mkdir(outputDirectory, { recursive: true });
-  const cache = join(root, '.cache', 'native-smoke', values.arch);
-  await mkdir(cache, { recursive: true });
-  const executable = join(cache, 'MacScreenSaverSmoke');
-  const target = `${values.arch === 'arm64' ? 'arm64' : 'x86_64'}-apple-macos13.0`;
-  await run('xcrun', ['swiftc', '-swift-version', '5', '-target', target,
-    '-framework', 'AppKit', '-framework', 'ScreenSaver', '-framework', 'WebKit',
-    join(root, 'native/tests/MacScreenSaverSmoke.swift'), '-o', executable], 120_000);
-  const planPath = join(cache, `plan-${symbols.join('-').toLowerCase()}.json`);
-  await writeFile(planPath, `${JSON.stringify({ editions, requireLive: values['require-live'], sustainSeconds, timeoutSeconds, outputDirectory }, null, 2)}\n`);
-  console.log(`Loading ${editions.length} native edition(s) without installing or changing screen saver settings.`);
-  await run(executable, [planPath], (timeoutSeconds + 15) * 1_000);
-  console.log(`Native runtime evidence: ${join(outputDirectory, 'report.json')}`);
+  const scratchDir = await mkdtemp(join(tmpdir(), 'bloxwap-native-smoke-'));
+  try {
+    const executable = join(scratchDir, 'MacScreenSaverSmoke');
+    const target = `${values.arch === 'arm64' ? 'arm64' : 'x86_64'}-apple-macos13.0`;
+    await run('xcrun', ['swiftc', '-swift-version', '5', '-target', target,
+      '-framework', 'AppKit', '-framework', 'ScreenSaver', '-framework', 'WebKit',
+      join(root, 'native/tests/MacScreenSaverSmoke.swift'), '-o', executable], 120_000);
+    const planPath = join(scratchDir, 'plan.json');
+    await writeFile(planPath, `${JSON.stringify({ editions, requireLive: values['require-live'], sustainSeconds, timeoutSeconds, outputDirectory }, null, 2)}\n`);
+    console.log(`Loading ${editions.length} native edition(s) without installing or changing screen saver settings.`);
+    await run(executable, [planPath], (timeoutSeconds + 15) * 1_000);
+    console.log(`Native runtime evidence: ${join(outputDirectory, 'report.json')}`);
+  } finally {
+    await rm(scratchDir, { recursive: true, force: true });
+  }
 } catch (error) {
   console.error(error instanceof Error ? error.message : error);
   process.exitCode = 1;
