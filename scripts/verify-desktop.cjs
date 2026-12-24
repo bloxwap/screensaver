@@ -43,11 +43,12 @@ function verifyDesktopArchive(archive, expected) {
 }
 
 async function afterPack(context) {
+  if (context.electronPlatformName === 'darwin') {
+    throw new Error('Mac distribution uses a native .saver bundle; Electron packaging is not supported on macOS.');
+  }
   const options = desktopOptions({ asset: context.packager.config.extraMetadata.screensaverAsset });
   if (context.packager.appInfo.id !== options.appId) throw new Error('Packaged application ID differs from the edition ID.');
-  const resources = context.electronPlatformName === 'darwin'
-    ? path.join(context.appOutDir, `${context.packager.appInfo.productFilename}.app`, 'Contents/Resources')
-    : path.join(context.appOutDir, 'resources');
+  const resources = path.join(context.appOutDir, 'resources');
   verifyDesktopArchive(path.join(resources, 'app.asar'), options);
   console.log(`Verified packaged ${options.asset.symbol} identity, renderer assets, and notices.`);
 }

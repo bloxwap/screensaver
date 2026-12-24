@@ -192,7 +192,7 @@ test('post-pack verification accepts Windows/POSIX archive listings and rejects 
   await createFinishedArchive(options.stageDirectory, archive);
   assert.throws(() => verifyDesktopArchive(archive, options), /must not include workspace or package dependencies/);
 
-  // Restore valid archive and exercise afterPack hook for Linux and Darwin layouts + ID mismatch.
+  // Restore valid archive and exercise afterPack hook for Linux layout, macOS rejection, and ID mismatch.
   await writeFile(pkgPath, JSON.stringify(originalPkg));
   const validOptions = desktopOptions({ asset: 'ETH', platform: 'linux', arch: 'x64' });
   const realPkg = JSON.parse(await readFile(path.resolve('package.json'), 'utf8'));
@@ -205,14 +205,11 @@ test('post-pack verification accepts Windows/POSIX archive listings and rejects 
     appOutDir: linuxOut,
     packager: { config: { extraMetadata: { screensaverAsset: 'ETH' } }, appInfo: { id: validOptions.appId, productFilename: 'Bloxwap Ethereum Screensaver' } },
   });
-  const darwinOut = path.join(projectRoot, 'out-darwin');
-  await mkdir(path.join(darwinOut, 'Bloxwap Ethereum Screensaver.app/Contents/Resources'), { recursive: true });
-  await createFinishedArchive(options.stageDirectory, path.join(darwinOut, 'Bloxwap Ethereum Screensaver.app/Contents/Resources/app.asar'));
-  await afterPack({
+  await assert.rejects(afterPack({
     electronPlatformName: 'darwin',
-    appOutDir: darwinOut,
+    appOutDir: linuxOut,
     packager: { config: { extraMetadata: { screensaverAsset: 'ETH' } }, appInfo: { id: validOptions.appId, productFilename: 'Bloxwap Ethereum Screensaver' } },
-  });
+  }), /native \.saver bundle/);
   await assert.rejects(afterPack({
     electronPlatformName: 'linux',
     appOutDir: linuxOut,

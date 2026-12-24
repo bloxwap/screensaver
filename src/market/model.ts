@@ -1,8 +1,6 @@
 import type { Candle } from '@bloxwap/chart';
 import { DEFAULT_ASSET, type AssetSymbol } from '../assets';
 
-/** Compatibility for callers that have not yet selected an edition. */
-export const ASSET = { ...DEFAULT_ASSET, url: DEFAULT_ASSET.tradeUrl } as const;
 export const HISTORY_MS = 60 * 60_000;
 export const STALE_MS = 15_000;
 export const MAX_POINTS = 3_700;
