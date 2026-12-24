@@ -33,6 +33,7 @@ export function positive(value: unknown): number | null {
 export function bookQuote(book: {
   coin: string; time: number; levels: [{ px: string }[], { px: string }[]];
 }, now: number, previous: Quote | null, symbol: AssetSymbol = DEFAULT_ASSET.symbol): Quote | null {
+  if (!Number.isFinite(now)) return null;
   if (!Array.isArray(book?.levels) || !Array.isArray(book.levels[0]) || !Array.isArray(book.levels[1])) return null;
   const bid = positive(book.levels[0][0]?.px);
   const ask = positive(book.levels[1][0]?.px);
@@ -50,13 +51,15 @@ export function toPoint(time: number, price: number, source: PricePoint['source'
 
 /** One point per second; bounded storage even when the display runs for weeks. */
 export function mergePoints(history: PricePoint[], live: PricePoint[], now: number): PricePoint[] {
+  if (!Number.isFinite(now)) return [];
   const minTime = (now - HISTORY_MS) / 1_000;
   const maxTime = now / 1_000 + 5;
   const points = new Map<number, PricePoint>();
   const ingest = (list: PricePoint[]) => {
+    if (!Array.isArray(list)) return;
     for (let i = 0; i < list.length; i++) {
       const point = list[i];
-      if (!Number.isFinite(point.time) || point.time < minTime || point.time > maxTime || positive(point.close) === null) continue;
+      if (!point || typeof point !== 'object' || !Number.isFinite(point.time) || point.time < minTime || point.time > maxTime || positive(point.close) === null) continue;
       const existing = points.get(point.time);
       if (existing?.source === 'live' && point.source === 'history') continue;
       points.set(point.time, point);
@@ -78,6 +81,7 @@ export function mergePoints(history: PricePoint[], live: PricePoint[], now: numb
 
 /** O(1) amortized tail update/append on an already-sorted series, with binary-insert fallback. */
 export function appendPoint(points: PricePoint[], point: PricePoint, now: number): PricePoint[] {
+  if (!Number.isFinite(now) || !point || typeof point !== 'object') return points;
   const minTime = (now - HISTORY_MS) / 1_000;
   const maxTime = now / 1_000 + 5;
   if (!Number.isFinite(point.time) || point.time < minTime || point.time > maxTime || positive(point.close) === null) {
@@ -113,7 +117,9 @@ export function appendPoint(points: PricePoint[], point: PricePoint, now: number
 }
 
 export function candlePoints(candles: { t: number; T: number; c: string; s: string }[], now: number, symbol: AssetSymbol = DEFAULT_ASSET.symbol): PricePoint[] {
+  if (!Array.isArray(candles) || !Number.isFinite(now)) return [];
   return candles.flatMap((candle) => {
+    if (!candle || typeof candle !== 'object') return [];
     const close = positive(candle.c);
     // Only closed candles have a known closing time. Never date an unfinished candle into the future.
     if (candle.s !== symbol || close === null || !Number.isFinite(candle.t) || !Number.isFinite(candle.T) || candle.T > now || candle.T < candle.t) return [];
@@ -127,6 +133,14 @@ export function feedStatus(snapshot: MarketSnapshot, now: number, online: boolea
   if (snapshot.connection === 'connecting') return 'connecting';
   const quote = snapshot.quote;
   if (!quote) return 'connecting';
-  if (quote.receivedAt < snapshot.connectedAt || now - quote.time > STALE_MS || now - quote.receivedAt > STALE_MS) return 'stale';
+  if (
+    !Number.isFinite(now)
+    || !Number.isFinite(quote.time)
+    || !Number.isFinite(quote.receivedAt)
+    || !Number.isFinite(snapshot.connectedAt)
+    || quote.receivedAt < snapshot.connectedAt
+    || now - quote.time > STALE_MS
+    || now - quote.receivedAt > STALE_MS
+  ) return 'stale';
   return 'live';
 }

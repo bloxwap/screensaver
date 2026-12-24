@@ -427,3 +427,29 @@ test('verify-signing covers execute, edge validations, and main execution', asyn
   assert.match(logs.at(-1), /no publisher-signing claim/);
   await assert.rejects(verifySigningMain(['--platform', 'bad']), /Signing platform/);
 });
+
+test('signing validators block Object.prototype keys, quadratic ReDoS, and null notarization payloads', async (t) => {
+  for (const key of ['toString', '__proto__', 'constructor', 'valueOf']) {
+    assert.throws(() => signingPlatform(key), /Signing platform must be macos, windows, or linux/);
+    assert.throws(() => signingPreflight({ platform: key, channel: 'preview', env: {} }), /Signing platform must be macos, windows, or linux/);
+  }
+
+  // Invalid prototype-key platform must reject before touching an existing signing.json.
+  const dir = await fixture(t, 'linux', ['AppImage', 'deb']);
+  await verifySigning({ platform: 'linux', channel: 'preview', directory: dir });
+  await assert.rejects(verifySigning({ platform: 'toString', channel: 'preview', directory: dir }), /Signing platform must be macos, windows, or linux/);
+  assert.ok(await readFile(path.join(dir, 'signing.json'), 'utf8'));
+
+  // assertDeveloperIdSignature must run in linear time on adversarial repeated flags= lines.
+  const adversarial = `Authority=Developer ID Application: Example\nTeamIdentifier=ABCDE12345\nCodeDirectory ${'flags='.repeat(5_000)}nope`;
+  const started = performance.now();
+  assert.throws(() => assertDeveloperIdSignature(adversarial), /hardened runtime/);
+  assert.ok(performance.now() - started < 100, 'assertDeveloperIdSignature should complete in linear time');
+  assert.throws(() => assertDeveloperIdSignature(null), /Developer ID/);
+  assert.doesNotThrow(() => assertDeveloperIdSignature('Authority=Developer ID Application: Example\nTeamIdentifier=ABCDE12345\nCodeDirectory v=20500 flags=runtime'));
+
+  // assertAcceptedNotarization must reject JSON primitives/null cleanly without TypeError.
+  for (const raw of ['null', '[]', '123', '"Accepted"']) {
+    assert.throws(() => assertAcceptedNotarization(raw), (err) => !(err instanceof TypeError) && /not accepted/.test(err.message));
+  }
+});

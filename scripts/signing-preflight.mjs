@@ -2,8 +2,14 @@ import { runMain } from './lib/cli.mjs';
 
 export const SIGNING_CHANNELS = ['preview', 'stable'];
 
+const SIGNING_PLATFORMS = new Map([
+  ['darwin', 'macos'], ['mac', 'macos'], ['macos', 'macos'],
+  ['win32', 'windows'], ['win', 'windows'], ['windows', 'windows'],
+  ['linux', 'linux'],
+]);
+
 export function signingPlatform(value) {
-  const platform = { darwin: 'macos', mac: 'macos', macos: 'macos', win32: 'windows', win: 'windows', windows: 'windows', linux: 'linux' }[value];
+  const platform = SIGNING_PLATFORMS.get(value);
   if (!platform) throw new Error('Signing platform must be macos, windows, or linux.');
   return platform;
 }

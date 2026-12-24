@@ -10,6 +10,10 @@ test('tick spacing handles invalid prices and rounds to readable intervals', () 
   assert.equal(tickSpacingFor(0.2), 0.00002);
   assert.equal(tickSpacingFor(0.5), 0.00005);
   assert.equal(tickSpacingFor(0.9), 0.0001);
+  for (const price of [Number.MIN_VALUE, 1e-320, 5e-320, 1e-305, Number.MAX_VALUE]) {
+    const spacing = tickSpacingFor(price);
+    assert.ok(Number.isFinite(spacing) && spacing > 0, `expected positive finite spacing for ${price}, got ${spacing}`);
+  }
 });
 
 test('label precision follows spacing with a sub-dollar floor', () => {
@@ -43,7 +47,32 @@ test('the spline writer handles duplicate x values, flats, reversals, and tangen
   for (const command of commands) for (const value of command.slice(1)) assert.ok(Number.isFinite(value));
 });
 
+test('smooth paths remain strictly finite on steep, degenerate, and extreme finite coordinates', () => {
+  const extremeCases: [number, number][][] = [
+    [[0, 0], [1e-300, 1e10], [1, 1e10]],
+    [[0, 1e200], [1e-100, 0], [2e-100, -1e260], [3e-100, -1e260]],
+    [[0, 0], [1, 1e200], [2, 1e200 + 1e190], [3, 1e200 + 2e190]],
+    [[-1e308, -1e308], [0, 0], [1e308, 1e308]],
+    [[0, 0], [1, 1e160], [2, 1e160 + 1e145], [3, 1e160 + 2e145]],
+  ];
+  for (const points of extremeCases) {
+    const emitted: number[] = [];
+    writeSmoothPath(points, {
+      moveTo: (...args) => emitted.push(...args),
+      lineTo: (...args) => emitted.push(...args),
+      cubicTo: (...args) => emitted.push(...args),
+    });
+    assert.ok(emitted.length > 0);
+    for (const value of emitted) assert.ok(Number.isFinite(value), `expected finite coordinate, got ${value}`);
+    const svg = smoothPath(points);
+    assert.doesNotMatch(svg, /NaN|Infinity/);
+  }
+});
+
 test('the chart easing clamps its endpoints and solves interior values', () => {
+  assert.equal(evalBezier(Number.NaN), 0);
+  assert.equal(evalBezier(Number.NEGATIVE_INFINITY), 0);
+  assert.equal(evalBezier(Number.POSITIVE_INFINITY), 1);
   assert.equal(evalBezier(-1), 0);
   assert.equal(evalBezier(0), 0);
   assert.equal(evalBezier(1), 1);

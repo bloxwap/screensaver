@@ -4,15 +4,16 @@ const usdFormatters = new Map<number, Intl.NumberFormat>();
 
 /** Cached USD currency formatter keyed by fractional digits to avoid per-tick Intl allocations. */
 export function formatUsd(value: number, decimals = 2): string {
-  let formatter = usdFormatters.get(decimals);
+  const digits = Number.isFinite(decimals) ? Math.min(20, Math.max(0, Math.trunc(decimals))) : 2;
+  let formatter = usdFormatters.get(digits);
   if (!formatter) {
     formatter = new Intl.NumberFormat('en-US', {
       style: 'currency',
       currency: 'USD',
-      minimumFractionDigits: decimals,
-      maximumFractionDigits: decimals,
+      minimumFractionDigits: digits,
+      maximumFractionDigits: digits,
     });
-    usdFormatters.set(decimals, formatter);
+    usdFormatters.set(digits, formatter);
   }
   return formatter.format(value);
 }
@@ -75,24 +76,31 @@ export function buildChartPath(
     else hi = mid;
   }
   const first = lo === total ? total - 1 : Math.max(0, lo - 1);
-  if (windowMinutes) {
+  if (windowMinutes && Number.isFinite(height) && height > 0 && Number.isFinite(tickPixels) && tickPixels > 0) {
     let halfRange = spacing;
     for (let i = first; i < total; i++) {
       const diff = Math.abs(priceAt(i) - shownPrice);
-      if (diff > halfRange) halfRange = diff;
+      if (Number.isFinite(diff) && diff > halfRange) halfRange = diff;
     }
-    spacing = Math.max(spacing, Math.ceil(halfRange * 2.3 / height * tickPixels * 100) / 100);
+    const scaled = (halfRange / height) * 2.3 * tickPixels;
+    const rounded = Math.ceil(scaled * 100) / 100;
+    const candidate = Number.isFinite(rounded) ? rounded : scaled;
+    if (Number.isFinite(candidate) && candidate > spacing) spacing = candidate;
   }
   const centerY = height / 2;
-  const invSpacing = tickPixels / spacing;
+  const invSpacing = spacing > 0 && Number.isFinite(spacing) ? tickPixels / spacing : 0;
+  const finiteInvSpacing = Number.isFinite(invSpacing);
   const msScale = pxPerSecond / 1_000;
   const { points, pool } = buffer;
   let count = 0;
   let prevX = -Infinity;
   for (let i = first; i < total; i++) {
     const x = trailEnd - (end - timeAt(i)) * msScale;
-    if (count > 0 && x <= prevX) continue;
-    const y = centerY - (priceAt(i) - shownPrice) * invSpacing;
+    if (!Number.isFinite(x) || (count > 0 && x <= prevX)) continue;
+    const delta = priceAt(i) - shownPrice;
+    const offset = finiteInvSpacing ? delta * invSpacing : (delta / spacing) * tickPixels;
+    const rawY = delta === 0 ? centerY : centerY - offset;
+    const y = Number.isFinite(rawY) ? rawY : (delta > 0 ? -1e100 : 1e100);
     let slot = pool[count];
     if (!slot) {
       slot = [x, y];
@@ -123,11 +131,15 @@ export function advanceChartPresentation(
   live: boolean,
   reducedMotion: boolean,
 ): number {
-  const snap = reducedMotion || !Number.isFinite(state.value);
+  if (!Number.isFinite(price)) {
+    return state.ticks.at(-1)?.p ?? state.value;
+  }
+  const hasFiniteFrame = Number.isFinite(frameTime);
+  const snap = reducedMotion || !Number.isFinite(state.value) || !hasFiniteFrame;
   if (snap) {
     state.from = state.to = state.value = price;
-    state.start = frameTime;
-  } else if (frameTime - state.start >= CHART_ANIM_MS) {
+    state.start = hasFiniteFrame ? frameTime : 0;
+  } else if (!Number.isFinite(state.start) || frameTime - state.start >= CHART_ANIM_MS) {
     if (price !== state.to) {
       state.from = state.value;
       state.to = price;
@@ -137,11 +149,18 @@ export function advanceChartPresentation(
     // Retarget an active tween without restarting its clock on every book update.
     state.to = price;
   }
-  state.value = state.from + (state.to - state.from) * evalBezier(Math.min(1, (frameTime - state.start) / CHART_ANIM_MS));
+  if (!snap && state.from !== state.to) {
+    const t = evalBezier(Math.min(1, (frameTime - state.start) / CHART_ANIM_MS));
+    const next = state.from + (state.to - state.from) * t;
+    state.value = Number.isFinite(next) ? next : state.from * (1 - t) + state.to * t;
+  }
   // Freeze the presentation on disconnect instead of rewinding to the server timestamp.
-  if (live || !Number.isFinite(state.time)) state.time = Math.max(state.time || 0, time);
+  if (Number.isFinite(time) && (live || !Number.isFinite(state.time))) {
+    state.time = Math.max(Number.isFinite(state.time) ? state.time : -Infinity, time);
+  }
+  if (!Number.isFinite(state.time)) return state.ticks.at(-1)?.p ?? state.value;
   const last = state.ticks.at(-1);
-  if (!last || snap || frameTime - state.sampledAt >= EMIT_MS) {
+  if (!last || snap || (hasFiniteFrame && (!Number.isFinite(state.sampledAt) || frameTime - state.sampledAt >= EMIT_MS))) {
     const sample = { t: state.time, p: state.value };
     if (last?.t === sample.t) state.ticks[state.ticks.length - 1] = sample;
     else state.ticks.push(sample);
@@ -150,7 +169,7 @@ export function advanceChartPresentation(
     let drop = 0;
     while (state.ticks.length - drop > 1 && state.ticks[drop + 1].t < cutoff) drop++;
     if (drop > 0) state.ticks.splice(0, drop);
-    state.sampledAt = frameTime;
+    if (hasFiniteFrame) state.sampledAt = frameTime;
   }
   return state.ticks.at(-1)!.p;
 }

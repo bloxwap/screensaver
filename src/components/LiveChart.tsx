@@ -44,7 +44,7 @@ export function LiveChart({ asset = DEFAULT_ASSET, points, quote, windowMinutes,
     let cachedSink: SmoothPathSink | null = null;
 
     const draw: SeriesDrawFn = (ctx, candles) => {
-      if (document.hidden) return;
+      if (document.hidden || !(width > 0 && height > 0)) return;
       ctx.clearRect(0, 0, width, height);
       const { quote, windowMinutes, live, now } = latest.current;
       const price = quote?.price ?? candles.at(-1)?.close;
@@ -59,18 +59,22 @@ export function LiveChart({ asset = DEFAULT_ASSET, points, quote, windowMinutes,
       markerWidth = marker.getBoundingClientRect().width;
       markerHeight = marker.offsetHeight;
       const shownPrice = quote ? presentation.value : price;
+      if (!Number.isFinite(shownPrice)) return;
       const centerY = height / 2;
       const trailEnd = Math.max(EDGE + 40, width - 8 - markerWidth + 1);
       const end = quote ? presentation.time : now;
       const tickPixels = TICK_PX * density;
+      if (!Number.isFinite(tickPixels) || tickPixels <= 0) return;
       const pxPerSecond = windowMinutes ? (trailEnd - EDGE) / (windowMinutes * 60) : FLOW_PX_PER_SEC * density;
       const start = end - (trailEnd - EDGE) / pxPerSecond * 1_000;
       const spacing = buildChartPath(frameBuffer, candles, presentation.ticks, {
         start, end, trailEnd, pxPerSecond, shownPrice, height, tickPixels, windowMinutes,
       });
+      if (!Number.isFinite(spacing) || spacing <= 0) return;
       const yFor = (value: number) => centerY - (value - shownPrice) / spacing * tickPixels;
       const anchor = Math.round(shownPrice / spacing) * spacing;
-      const rows = Math.ceil(height / (2 * tickPixels)) + 1;
+      if (!Number.isFinite(anchor)) return;
+      const rows = Math.min(500, Math.ceil(height / (2 * tickPixels)) + 1);
       const decimals = labelDecimalsFor(spacing, shownPrice);
       ctx.font = `${13 * density}px "Bloxwap Mono", monospace`;
       ctx.textAlign = 'right';
@@ -157,7 +161,8 @@ export function LiveChart({ asset = DEFAULT_ASSET, points, quote, windowMinutes,
     const resizeHost = () => {
       width = host.clientWidth; height = host.clientHeight;
       syncMarkerSize();
-      density = Number(getComputedStyle(host).getPropertyValue('--chart-scale')) || 1;
+      const parsedDensity = Number(getComputedStyle(host).getPropertyValue('--chart-scale'));
+      density = Number.isFinite(parsedDensity) && parsedDensity > 0 ? Math.min(4, Math.max(0.25, parsedDensity)) : 1;
       chart.resize(width, height, Math.min(window.devicePixelRatio || 1, 2));
     };
     const observer = new ResizeObserver((entries) => {

@@ -9,21 +9,21 @@ import { macOSBuildPlan, verifyMacOSBundle } from './macos-build.mjs';
 
 export { sha256File };
 
-const FORMATS = { macos: ['dmg', 'zip'], windows: ['exe'], linux: ['AppImage', 'deb'] };
-const HOST = { macos: 'darwin', windows: 'win32', linux: 'linux' };
-const INSTALLER_PATTERNS = {
-  macos: {
-    dmg: /^bloxwap-screensaver-(bitcoin|solana|ethereum|hyperliquid)-([0-9]+\.[0-9]+\.[0-9]+(?:-[A-Za-z0-9.-]+)?)-macos-(arm64|x64)\.dmg$/,
-    zip: /^bloxwap-screensaver-(bitcoin|solana|ethereum|hyperliquid)-([0-9]+\.[0-9]+\.[0-9]+(?:-[A-Za-z0-9.-]+)?)-macos-(arm64|x64)\.zip$/,
-  },
-  windows: {
-    exe: /^bloxwap-screensaver-(bitcoin|solana|ethereum|hyperliquid)-([0-9]+\.[0-9]+\.[0-9]+(?:-[A-Za-z0-9.-]+)?)-windows-(arm64|x64)\.exe$/,
-  },
-  linux: {
-    AppImage: /^bloxwap-screensaver-(bitcoin|solana|ethereum|hyperliquid)-([0-9]+\.[0-9]+\.[0-9]+(?:-[A-Za-z0-9.-]+)?)-linux-(arm64|x64)\.AppImage$/,
-    deb: /^bloxwap-screensaver-(bitcoin|solana|ethereum|hyperliquid)-([0-9]+\.[0-9]+\.[0-9]+(?:-[A-Za-z0-9.-]+)?)-linux-(arm64|x64)\.deb$/,
-  },
-};
+const FORMATS = new Map([['macos', ['dmg', 'zip']], ['windows', ['exe']], ['linux', ['AppImage', 'deb']]]);
+const HOST = new Map([['macos', 'darwin'], ['windows', 'win32'], ['linux', 'linux']]);
+const INSTALLER_PATTERNS = new Map([
+  ['macos', new Map([
+    ['dmg', /^bloxwap-screensaver-(bitcoin|solana|ethereum|hyperliquid)-([0-9]+\.[0-9]+\.[0-9]+(?:-[A-Za-z0-9.-]+)?)-macos-(arm64|x64)\.dmg$/],
+    ['zip', /^bloxwap-screensaver-(bitcoin|solana|ethereum|hyperliquid)-([0-9]+\.[0-9]+\.[0-9]+(?:-[A-Za-z0-9.-]+)?)-macos-(arm64|x64)\.zip$/],
+  ])],
+  ['windows', new Map([
+    ['exe', /^bloxwap-screensaver-(bitcoin|solana|ethereum|hyperliquid)-([0-9]+\.[0-9]+\.[0-9]+(?:-[A-Za-z0-9.-]+)?)-windows-(arm64|x64)\.exe$/],
+  ])],
+  ['linux', new Map([
+    ['AppImage', /^bloxwap-screensaver-(bitcoin|solana|ethereum|hyperliquid)-([0-9]+\.[0-9]+\.[0-9]+(?:-[A-Za-z0-9.-]+)?)-linux-(arm64|x64)\.AppImage$/],
+    ['deb', /^bloxwap-screensaver-(bitcoin|solana|ethereum|hyperliquid)-([0-9]+\.[0-9]+\.[0-9]+(?:-[A-Za-z0-9.-]+)?)-linux-(arm64|x64)\.deb$/],
+  ])],
+]);
 
 export function execute(command, args, options = {}) {
   const env = stripSigningSecrets(options.env ?? process.env);
@@ -36,8 +36,16 @@ export function execute(command, args, options = {}) {
 }
 
 export function assertDeveloperIdSignature(details) {
-  if (!/^Authority=Developer ID Application:/m.test(details) || !/^TeamIdentifier=[A-Z0-9]{10}$/m.test(details)) throw new Error('Mac application is not signed with a Developer ID Application identity.');
-  if (!/^CodeDirectory .*flags=.*\bruntime\b/m.test(details)) throw new Error('Mac application does not have hardened runtime enabled.');
+  const text = typeof details === 'string' ? details : '';
+  if (!/^Authority=Developer ID Application:/m.test(text) || !/^TeamIdentifier=[A-Z0-9]{10}$/m.test(text)) {
+    throw new Error('Mac application is not signed with a Developer ID Application identity.');
+  }
+  const hasHardenedRuntime = text.split(/\r?\n/).some((line) => {
+    if (!line.startsWith('CodeDirectory ')) return false;
+    const flagsIndex = line.indexOf('flags=');
+    return flagsIndex !== -1 && /\bruntime\b/.test(line.slice(flagsIndex + 6));
+  });
+  if (!hasHardenedRuntime) throw new Error('Mac application does not have hardened runtime enabled.');
 }
 
 export function assertAuthenticodeSignature(value) {
@@ -108,14 +116,15 @@ export async function verifySigning({ platform = process.platform, channel = pro
   const reportPath = path.join(root, 'signing.json');
   // A failed re-verification must not leave stale successful evidence for upload.
   await rm(reportPath, { force: true });
-  if ((channel === 'stable' || platform === 'macos') && HOST[platform] !== host) throw new Error(`${channel} ${platform} verification requires a native ${platform} runner.`);
+  const expectedFormats = FORMATS.get(platform);
+  if ((channel === 'stable' || platform === 'macos') && HOST.get(platform) !== host) throw new Error(`${channel} ${platform} verification requires a native ${platform} runner.`);
   const entries = await readdir(root, { withFileTypes: true });
   const files = [];
   for (const entry of entries) {
     if (!entry.isFile()) continue;
-    const format = FORMATS[platform].find((extension) => entry.name.endsWith(`.${extension}`));
+    const format = expectedFormats.find((extension) => entry.name.endsWith(`.${extension}`));
     if (!format) continue;
-    const pattern = INSTALLER_PATTERNS[platform]?.[format];
+    const pattern = INSTALLER_PATTERNS.get(platform)?.get(format);
     const match = pattern && entry.name.match(pattern);
     if (!match) throw new Error(`Unexpected installer filename: ${entry.name}`);
     if (platform !== 'macos' && match[3] !== 'x64') throw new Error('Windows and Linux releases currently support x64 only.');
@@ -123,7 +132,7 @@ export async function verifySigning({ platform = process.platform, channel = pro
     if ((await stat(file)).size === 0) throw new Error(`Installer is empty: ${entry.name}`);
     files.push({ filename: entry.name, file, format, slug: match[1], version: match[2], arch: match[3] });
   }
-  if (files.length !== FORMATS[platform].length || FORMATS[platform].some((format) => files.filter((file) => file.format === format).length !== 1)) throw new Error(`Expected exactly one ${FORMATS[platform].join(' and ')} installer in ${root}.`);
+  if (files.length !== expectedFormats.length || expectedFormats.some((format) => files.filter((file) => file.format === format).length !== 1)) throw new Error(`Expected exactly one ${expectedFormats.join(' and ')} installer in ${root}.`);
   if (new Set(files.map((file) => `${file.slug}/${file.version}/${file.arch}`)).size !== 1) throw new Error('Signing output mixes asset editions, versions, or architectures.');
   files.sort((a, b) => a.filename.localeCompare(b.filename));
 

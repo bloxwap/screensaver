@@ -317,3 +317,50 @@ test('default Hyperliquid transports and standalone method wrappers initialize w
   assert.equal(fetchCalled, 1);
   assert.ok(snapshots.length >= 1);
 });
+
+test('repeated disconnects do not leak retry timers and malformed payloads or nullish assets do not crash', (t) => {
+  const restore = browserGlobals();
+  const origSetTimeout = globalThis.setTimeout;
+  const origClearTimeout = globalThis.clearTimeout;
+  const pending = new Map<number, () => void>();
+  let nextId = 1;
+  (globalThis as unknown as { setTimeout: (cb: () => void) => number }).setTimeout = (cb: () => void) => {
+    const id = nextId++;
+    pending.set(id, cb);
+    return id;
+  };
+  (globalThis as unknown as { clearTimeout: (id: number) => void }).clearTimeout = (id: number) => {
+    pending.delete(id);
+  };
+  t.after(() => {
+    globalThis.setTimeout = origSetTimeout;
+    globalThis.clearTimeout = origClearTimeout;
+    restore();
+  });
+
+  const events = new EventTarget();
+  let bookListener: BookListener | undefined;
+  const stop = startMarketFeed(() => {}, null as unknown as Parameters<typeof startMarketFeed>[1], {
+    info: { candleSnapshot: () => new Promise(() => {}) },
+    createTransport: () => ({ events, close: () => {} } as unknown as WebSocketTransport),
+    createSubscriptions: () => ({
+      l2Book: (_params, listener) => { bookListener = listener; return new Promise(() => {}); },
+    }),
+  });
+
+  assert.doesNotThrow(() => bookListener!(null as unknown as Parameters<BookListener>[0]));
+
+  events.dispatchEvent(new CustomEvent('connectionstatechange', { detail: 'disconnected' }));
+  events.dispatchEvent(new CustomEvent('connectionstatechange', { detail: 'disconnected' }));
+  events.dispatchEvent(new CustomEvent('connectionstatechange', { detail: 'disconnected' }));
+  assert.equal(pending.size, 1);
+
+  // Reconnecting cancels the pending disconnect retry timer.
+  events.dispatchEvent(new CustomEvent('connectionstatechange', { detail: 'connected' }));
+  assert.equal(pending.size, 0);
+
+  events.dispatchEvent(new CustomEvent('connectionstatechange', { detail: 'disconnected' }));
+  assert.equal(pending.size, 1);
+  stop();
+  assert.equal(pending.size, 0);
+});

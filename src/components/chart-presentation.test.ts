@@ -115,3 +115,77 @@ test('buildChartPath binary-searches candles and samples, computes 1H spacing, a
   buildChartPath(buffer, candles, [], { ...baseParams, start: 105_000 });
   assert.equal(buffer.points.length, 3);
 });
+
+test('formatUsd clamps invalid and fractional decimal precision without throwing', () => {
+  assert.equal(formatUsd(100, -1), '$100');
+  assert.equal(formatUsd(100, 101), '$100.00000000000000000000');
+  assert.equal(formatUsd(100, Number.NaN), '$100.00');
+  assert.equal(formatUsd(100, Number.POSITIVE_INFINITY), '$100.00');
+  assert.equal(formatUsd(100, Number.NEGATIVE_INFINITY), '$100.00');
+  assert.equal(formatUsd(12.3456, 2.9), '$12.35');
+});
+
+test('buildChartPath keeps finite spacing and coordinates on degenerate dimensions, overflow ranges, and subnormal prices', () => {
+  const buffer = createChartFrameBuffer();
+  const candles = [{ time: 1_799_999_900, close: 67_000 }, { time: 1_799_999_960, close: 67_050 }];
+  const samples = [{ t: 1_800_000_000_000, p: 67_020 }];
+
+  for (const badParams of [
+    { height: 0, tickPixels: 44, windowMinutes: 5 },
+    { height: -10, tickPixels: 44, windowMinutes: 60 },
+    { height: 600, tickPixels: 0, windowMinutes: 5 },
+  ]) {
+    const spacing = buildChartPath(buffer, candles, samples, {
+      start: 1_799_999_700_000, end: 1_800_000_000_000, trailEnd: 800, pxPerSecond: 2.6, shownPrice: 67_020,
+      ...badParams,
+    });
+    assert.ok(Number.isFinite(spacing) && spacing > 0);
+    assert.ok(Number.isFinite(Math.round(67_020 / spacing) * spacing));
+    for (const [x, y] of buffer.points) assert.ok(Number.isFinite(x) && Number.isFinite(y));
+  }
+
+  const overflowSpacing = buildChartPath(
+    buffer,
+    [{ time: 1_799_999_900, close: 1e308 }],
+    [{ t: 1_800_000_000_000, p: 1 }],
+    { start: 1_799_999_700_000, end: 1_800_000_000_000, trailEnd: 800, pxPerSecond: 2.6, shownPrice: 1, height: 600, tickPixels: 44, windowMinutes: 60 },
+  );
+  assert.ok(Number.isFinite(overflowSpacing) && overflowSpacing > 0);
+
+  const subnormalSpacing = buildChartPath(
+    buffer,
+    [],
+    [{ t: 1_800_000_000_000, p: Number.MIN_VALUE }],
+    { start: 1_799_999_940_000, end: 1_800_000_000_000, trailEnd: 800, pxPerSecond: 50, shownPrice: Number.MIN_VALUE, height: 600, tickPixels: 44, windowMinutes: 0 },
+  );
+  assert.ok(Number.isFinite(subnormalSpacing) && subnormalSpacing > 0);
+  assert.deepEqual(buffer.points, [[800, 300]]);
+
+  // Extreme delta * invSpacing overflow stays finite instead of emitting ±Infinity.
+  buildChartPath(
+    buffer,
+    [{ time: 1_799_999_950, close: 1e200 }],
+    [{ t: 1_800_000_000_000, p: 1e-160 }],
+    { start: 1_799_999_940_000, end: 1_800_000_000_000, trailEnd: 800, pxPerSecond: 50, shownPrice: 1e-160, height: 600, tickPixels: 44, windowMinutes: 0 },
+  );
+  assert.equal(buffer.points.length, 2);
+  for (const [x, y] of buffer.points) assert.ok(Number.isFinite(x) && Number.isFinite(y));
+});
+
+test('advanceChartPresentation rejects non-finite prices, survives non-finite frameTimes, and never leaks ticks on NaN time', () => {
+  const s1 = createChartPresentation();
+  assert.equal(advanceChartPresentation(s1, 67_000, Number.POSITIVE_INFINITY, 1_800_000_000_000, true, false), 67_000);
+  assert.equal(s1.value, 67_000);
+  assert.equal(advanceChartPresentation(s1, Number.NaN, 100, 1_800_000_000_100, true, false), 67_000);
+  assert.equal(s1.value, 67_000);
+
+  const s2 = createChartPresentation();
+  assert.equal(advanceChartPresentation(s2, 67_000, Number.NaN, 1_800_000_000_000, true, false), 67_000);
+  assert.equal(s2.value, 67_000);
+
+  const s3 = createChartPresentation();
+  for (let i = 0; i < 500; i++) {
+    assert.equal(advanceChartPresentation(s3, 67_000, i * EMIT_MS, Number.NaN, true, false), 67_000);
+  }
+  assert.equal(s3.ticks.length, 0);
+});

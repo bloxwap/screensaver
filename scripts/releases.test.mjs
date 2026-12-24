@@ -395,3 +395,41 @@ test('fetch-release sends auth headers when configured, validates array response
   // Invalid flag fails in-process before network.
   await assert.rejects(fetchReleaseMain(['--invalid-flag']), /Unknown option/);
 });
+
+test('release parsers reject null/malformed payloads without TypeError and refuse unreleased manifests during verification/resume', async (t) => {
+  const notTypeError = (pattern) => (err) => !(err instanceof TypeError) && pattern.test(err.message);
+
+  assert.equal(await fetchCurrentRelease({ fetchImpl: async () => new Response('[null]', { status: 200 }), log: () => {} }), null);
+  await assert.rejects(fetchReleaseManifest(null, { fetchImpl: async () => new Response('{}') }), notTypeError(/Invalid GitHub release payload/));
+  await assert.rejects(fetchReleaseManifest({ draft: false, assets: [null] }, { fetchImpl: async () => new Response('{}') }), notTypeError(/no verified manifest/));
+  await assert.rejects(fetchReleaseManifest({ draft: false, assets: 'invalid' }, { fetchImpl: async () => new Response('{}') }), notTypeError(/no verified manifest/));
+
+  const data = manifest();
+  assert.throws(() => verifyReleaseAssets(data, null), notTypeError(/Invalid GitHub release payload/));
+  assert.throws(() => verifyReleaseAssets(data, { tag_name: data.tag, prerelease: true, assets: 'invalid' }), notTypeError(/Invalid GitHub release payload/));
+  assert.throws(
+    () => verifyReleaseAssets(data, {
+      tag_name: data.tag,
+      prerelease: true,
+      draft: true,
+      assets: [null, { name: data.downloads[0].filename, size: data.downloads[0].size, state: 'uploaded', browser_download_url: 12345 }],
+    }, { allowDraft: true }),
+    notTypeError(/missing or mismatched/),
+  );
+  assert.throws(() => verifyReleaseAssets(EMPTY_MANIFEST, { tag_name: null, prerelease: false, draft: false, assets: [] }), notTypeError(/unreleased manifest/));
+  assert.throws(
+    () => releaseResumeState(
+      EMPTY_MANIFEST,
+      { tag_name: null, prerelease: false, draft: false, assets: [] },
+      { sourceSha: 'a'.repeat(40), tagCommitSha: 'a'.repeat(40), publishedManifest: EMPTY_MANIFEST },
+    ),
+    notTypeError(/unreleased manifest/),
+  );
+
+  const tmp = await mkdtemp(join(tmpdir(), 'screensaver-release-malformed-'));
+  t.after(() => rm(tmp, { recursive: true, force: true }));
+  await writeFile(join(tmp, 'signing.json'), 'null');
+  await assert.rejects(createManifest({ directory: tmp, version, tag: `v${version}`, channel: 'preview' }), notTypeError(/Invalid signing report/));
+  await writeFile(join(tmp, 'signing.json'), JSON.stringify({ schemaVersion: 1, channel: 'preview', files: [null] }));
+  await assert.rejects(createManifest({ directory: tmp, version, tag: `v${version}`, channel: 'preview' }), notTypeError(/Invalid signing evidence entry/));
+});

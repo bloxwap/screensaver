@@ -342,3 +342,20 @@ test('desktop-build orchestrates help, dry-run, renderer builds, macOS native bu
   // Unknown CLI option fails in-process without spawning a child Node process.
   await assert.rejects(buildDesktop(['--unknown']), /Unknown desktop build option/);
 });
+
+test('desktop-config rejects Object.prototype platform keys and handles null/malformed asset inputs cleanly', () => {
+  for (const key of ['toString', '__proto__', 'constructor', 'valueOf']) {
+    assert.throws(() => nativePlatform(key), (err) => !(err instanceof TypeError) && /Unsupported desktop build host/.test(err.message));
+    assert.throws(
+      () => desktopOptions({ asset: 'BTC', platform: key, arch: 'x64' }, {}),
+      (err) => !(err instanceof TypeError) && /Unsupported desktop target/.test(err.message),
+    );
+    assert.throws(
+      () => artifactNames({ platform: key, artifactPrefix: 'test' }),
+      (err) => !(err instanceof TypeError) && /Unsupported desktop platform/.test(err.message),
+    );
+  }
+  assert.throws(() => desktopOptions({ asset: null }, {}), (err) => !(err instanceof TypeError) && /Unknown screensaver asset/.test(err.message));
+  assert.throws(() => desktopOptions({ asset: {} }, {}), (err) => !(err instanceof TypeError) && /Unknown screensaver asset/.test(err.message));
+  assert.equal(desktopOptions(null, { SCREENSAVER_PLATFORM: 'linux', SCREENSAVER_ARCH: 'x64' }).asset.symbol, 'BTC');
+});

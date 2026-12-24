@@ -66,7 +66,9 @@ function notaryProfile(run, env, keychain, profile) {
 export function assertAcceptedNotarization(output) {
   let value;
   try { value = JSON.parse(output); } catch { throw new Error('The notarization service did not return a JSON result.'); }
-  if (value.status !== 'Accepted' || typeof value.id !== 'string') throw new Error('Notarization was not accepted. Inspect the submission in the Apple developer account before publishing.');
+  if (!value || typeof value !== 'object' || value.status !== 'Accepted' || typeof value.id !== 'string') {
+    throw new Error('Notarization was not accepted. Inspect the submission in the Apple developer account before publishing.');
+  }
   return value.id;
 }
 

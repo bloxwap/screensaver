@@ -17,7 +17,7 @@ export type FeedServices = {
 
 /** One read-only connection shared by the price and chart. */
 export function startMarketFeed(publish: (snapshot: MarketSnapshot) => void, asset: Asset = DEFAULT_ASSET, services: Partial<FeedServices> = {}): () => void {
-  const symbol = getAsset(asset.symbol).symbol;
+  const symbol = getAsset(asset?.symbol).symbol;
   const abort = new AbortController();
   const info = services.info ?? (() => {
     const http = new HttpTransport({ timeout: 10_000 });
@@ -72,10 +72,14 @@ export function startMarketFeed(publish: (snapshot: MarketSnapshot) => void, ass
       if (stopped || current !== transport) return;
       state.connection = event.detail;
       if (event.detail === 'connected') {
+        clearTimeout(retry);
         state.connectedAt = Date.now();
         void history();
       }
-      if (event.detail === 'disconnected') retry = setTimeout(connect, 5_000);
+      if (event.detail === 'disconnected') {
+        clearTimeout(retry);
+        retry = setTimeout(connect, 5_000);
+      }
       emit();
     });
     void subscriptions.l2Book({ coin: symbol, fast: true }, (book) => {

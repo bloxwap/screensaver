@@ -2,28 +2,31 @@ const fs = require('node:fs');
 const path = require('node:path');
 
 const PROJECT_ROOT = path.resolve(__dirname, '../..');
-const PLATFORM_NAMES = Object.freeze({ darwin: 'macos', win32: 'windows', linux: 'linux' });
+const PLATFORM_NAMES = new Map([['darwin', 'macos'], ['win32', 'windows'], ['linux', 'linux']]);
 const SUPPORTED_ARCHITECTURES = Object.freeze({ macos: ['arm64', 'x64'], windows: ['x64'], linux: ['x64'] });
-const FORMATS = Object.freeze({ macos: ['dmg', 'zip'], windows: ['exe'], linux: ['AppImage', 'deb'] });
+const FORMATS = new Map([['macos', ['dmg', 'zip']], ['windows', ['exe']], ['linux', ['AppImage', 'deb']]]);
 
 function nativePlatform(platform = process.platform) {
-  const value = PLATFORM_NAMES[platform];
+  const value = PLATFORM_NAMES.get(platform);
   if (!value) throw new Error(`Unsupported desktop build host: ${platform}`);
   return value;
 }
 
 function desktopOptions(input = {}, environment = process.env) {
-  const projectRoot = path.resolve(input.projectRoot ?? PROJECT_ROOT);
+  const options = input ?? {};
+  const env = environment ?? {};
+  const projectRoot = path.resolve(options.projectRoot ?? PROJECT_ROOT);
   const metadata = JSON.parse(fs.readFileSync(path.join(projectRoot, 'package.json'), 'utf8'));
   const catalog = JSON.parse(fs.readFileSync(path.join(projectRoot, 'config/assets.json'), 'utf8'));
-  const symbol = String(typeof input.asset === 'object' ? input.asset.symbol : input.asset ?? environment.SCREENSAVER_ASSET ?? 'BTC').toUpperCase();
+  const assetInput = options.asset === undefined ? (env.SCREENSAVER_ASSET ?? 'BTC') : options.asset;
+  const symbol = String(assetInput !== null && typeof assetInput === 'object' ? assetInput.symbol : assetInput).toUpperCase();
   const asset = catalog.find((item) => item.symbol === symbol);
   if (!asset || !/^[a-z][a-z0-9-]*$/.test(asset.slug)) {
     throw new Error(`Unknown screensaver asset ${symbol}. Choose ${catalog.map((item) => item.symbol).join(', ')}.`);
   }
-  const platform = input.platform ?? environment.SCREENSAVER_PLATFORM ?? nativePlatform();
-  const arch = input.arch ?? environment.SCREENSAVER_ARCH ?? process.arch;
-  if (!SUPPORTED_ARCHITECTURES[platform]?.includes(arch)) {
+  const platform = options.platform ?? env.SCREENSAVER_PLATFORM ?? nativePlatform();
+  const arch = options.arch ?? env.SCREENSAVER_ARCH ?? process.arch;
+  if (!Object.hasOwn(SUPPORTED_ARCHITECTURES, platform) || !SUPPORTED_ARCHITECTURES[platform].includes(arch)) {
     throw new Error(`Unsupported desktop target ${platform}/${arch}. Supported: macos/arm64, macos/x64, windows/x64, linux/x64.`);
   }
   const version = metadata.version;
@@ -36,7 +39,7 @@ function desktopOptions(input = {}, environment = process.env) {
   }
   const identity = `bloxwap-screensaver-${asset.slug}`;
   const target = `${asset.slug}-${platform}-${arch}`;
-  const channel = input.channel ?? environment.SCREENSAVER_RELEASE_CHANNEL ?? 'preview';
+  const channel = options.channel ?? env.SCREENSAVER_RELEASE_CHANNEL ?? 'preview';
   if (!['preview', 'stable'].includes(channel)) throw new Error(`Unsupported desktop release channel: ${channel}`);
   return {
     projectRoot, metadata, asset, platform, arch, version, electronVersion, identity, channel,
@@ -73,7 +76,9 @@ function desktopConfig(input = {}, environment = process.env) {
 }
 
 function artifactNames(options) {
-  return FORMATS[options.platform].map((format) => `${options.artifactPrefix}.${format}`);
+  const formats = FORMATS.get(options?.platform);
+  if (!formats) throw new Error(`Unsupported desktop platform: ${options?.platform}`);
+  return formats.map((format) => `${options.artifactPrefix}.${format}`);
 }
 
 function parseDesktopArgs(args) {
@@ -89,7 +94,7 @@ function parseDesktopArgs(args) {
     if (!key) throw new Error(`Unknown desktop build option: ${argument}`);
     const value = separator === -1 ? args[++index] : argument.slice(separator + 1);
     if (!value || value.startsWith('--')) throw new Error(`Missing value for ${flag}`);
-    if (key in result) throw new Error(`Duplicate desktop build option: ${flag}`);
+    if (Object.hasOwn(result, key)) throw new Error(`Duplicate desktop build option: ${flag}`);
     result[key] = value;
   }
   return result;

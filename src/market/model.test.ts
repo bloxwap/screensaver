@@ -170,3 +170,33 @@ test('appendPoint updates/appends in O(1), handles out-of-order inserts, trims e
   assert.equal(crowded.length, MAX_POINTS);
   assert.equal(crowded[crowded.length - 1].close, 999);
 });
+
+test('non-finite timestamps fail closed and malformed runtime inputs never crash', () => {
+  for (const nonString of [123, {}, [], true]) {
+    assert.equal(getAsset(nonString as unknown as string), DEFAULT_ASSET);
+  }
+
+  const base = { ...initialSnapshot(), connection: 'connected' as const, connectedAt: now - 1_000, quote: { price: 67_000, time: now, receivedAt: now } };
+  assert.equal(feedStatus({ ...base, quote: { ...base.quote, receivedAt: Number.NaN } }, now, true), 'stale');
+  assert.equal(feedStatus({ ...base, quote: { ...base.quote, time: Number.NaN } }, now, true), 'stale');
+  assert.equal(feedStatus({ ...base, connectedAt: Number.NaN }, now, true), 'stale');
+  assert.equal(feedStatus({ ...base, connectedAt: 0, quote: { price: 67_000, time: 1, receivedAt: 1 } }, Number.NaN, true), 'stale');
+
+  assert.equal(bookQuote(book, Number.NaN, null, 'BTC'), null);
+
+  const ancient = toPoint(0, 100, 'live');
+  assert.deepEqual(mergePoints([ancient], [], Number.NaN), []);
+  assert.deepEqual(mergePoints([null as unknown as ReturnType<typeof toPoint>], [], now), []);
+  const target: ReturnType<typeof toPoint>[] = [];
+  assert.equal(appendPoint(target, ancient, Number.NaN).length, 0);
+  assert.equal(appendPoint(target, null as unknown as ReturnType<typeof toPoint>, now).length, 0);
+
+  assert.deepEqual(candlePoints(null as unknown as Parameters<typeof candlePoints>[0], now, 'BTC'), []);
+  assert.deepEqual(candlePoints([{ t: now - 120_000, T: now - 60_000, c: '67000', s: 'BTC' }], Number.NaN, 'BTC'), []);
+  const recovered = candlePoints([
+    null as unknown as Parameters<typeof candlePoints>[0][number],
+    { t: now - 120_000, T: now - 60_000, c: '67000', s: 'BTC' },
+  ], now, 'BTC');
+  assert.equal(recovered.length, 1);
+  assert.equal(recovered[0].close, 67_000);
+});
