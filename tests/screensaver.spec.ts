@@ -1,4 +1,4 @@
-import { expect, test, type Page, type WebSocketRoute } from '@playwright/test';
+import { expect, test, type Locator, type Page, type WebSocketRoute } from '@playwright/test';
 
 type MockSubscription = { type: string; coin?: string };
 type MockSocketEntry = { socket: WebSocketRoute; subscriptions: MockSubscription[]; closed: boolean };
@@ -95,9 +95,27 @@ async function mockMarket(page: Page, options: {
 }
 
 async function revealControls(page: Page, x = 40, y = 100) {
-  await page.mouse.move(x, y);
-  await page.mouse.move(x + 1, y + 1);
-  await expect(page.locator('.display-controls')).toHaveCSS('opacity', '1');
+  await expect(async () => {
+    await page.mouse.move(x, y);
+    await page.mouse.move(x + 1, y + 1);
+    await expect(page.locator('.display-controls')).toHaveCSS('opacity', '1', { timeout: 2_000 });
+  }).toPass({ timeout: 10_000 });
+}
+
+async function clickControl(
+  page: Page,
+  locator: Locator,
+  expected: { attr: 'aria-expanded' | 'aria-pressed'; value: 'true' | 'false' },
+  x = 40,
+  y = 100,
+) {
+  await expect(async () => {
+    if ((await locator.getAttribute(expected.attr, { timeout: 2_000 })) === expected.value) return;
+    await revealControls(page, x, y);
+    if ((await locator.getAttribute(expected.attr, { timeout: 2_000 })) === expected.value) return;
+    await locator.click({ timeout: 4_500 });
+    await expect(locator).toHaveAttribute(expected.attr, expected.value, { timeout: 2_000 });
+  }).toPass({ timeout: 20_000 });
 }
 
 async function mockPlatform(page: Page, userAgent: string, platform: string, maxTouchPoints = 0) {
@@ -111,8 +129,8 @@ async function mockPlatform(page: Page, userAgent: string, platform: string, max
 async function openInstallDialog(page: Page) {
   await mockMarket(page);
   await page.goto('/');
-  await revealControls(page);
-  await page.getByRole('button', { name: /Install/ }).click();
+  await expect(page.getByRole('status')).toContainText('Live');
+  await clickControl(page, page.getByRole('button', { name: /Install/ }), { attr: 'aria-expanded', value: 'true' });
   await expect(page.getByRole('dialog')).toBeVisible();
 }
 
@@ -137,8 +155,7 @@ test('SDK updates price and chart, QR points to BTC, and install controls work',
   feed.sendBook(1, Date.now() - 10_000);
   await expect(page.getByTestId('price')).toHaveAttribute('aria-label', 'Bitcoin 67025.50 US dollars');
   await expect(page.getByTestId('header-price')).toHaveAttribute('data-price', '67025.50');
-  await revealControls(page);
-  await page.getByRole('button', { name: '1H', exact: true }).click();
+  await clickControl(page, page.getByRole('button', { name: '1H', exact: true }), { attr: 'aria-pressed', value: 'true' });
   await expect(page.getByRole('region', { name: /last 60 minutes/ })).toBeVisible();
   await expect(page.getByRole('button', { name: '1H', exact: true })).toHaveAttribute('aria-pressed', 'true');
   const marker = await page.locator('.current-marker').boundingBox();
@@ -149,11 +166,9 @@ test('SDK updates price and chart, QR points to BTC, and install controls work',
   await expect(page.locator('.asset-symbol')).toHaveText('Bitcoin');
   await expect(page.locator('.asset-symbol')).toHaveCSS('border-right-width', '0px');
   expect(await page.locator('.asset-symbol').evaluate(el => getComputedStyle(el, '::after').content)).toContain('•');
-  await revealControls(page);
-  await page.getByRole('button', { name: 'Live', exact: true }).click();
+  await clickControl(page, page.getByRole('button', { name: 'Live', exact: true }), { attr: 'aria-pressed', value: 'true' });
   await expect(page.getByRole('region', { name: /live view/ })).toBeVisible();
-  await revealControls(page);
-  await page.getByRole('button', { name: /Install/ }).click();
+  await clickControl(page, page.getByRole('button', { name: /Install/ }), { attr: 'aria-expanded', value: 'true' });
   await expect(page.getByRole('dialog')).toBeVisible();
   await expect(page.locator('.install-options')).toHaveCount(0);
   await page.screenshot({ path: info.outputPath('install.png') });
@@ -226,7 +241,7 @@ for (const reducedMotion of ['no-preference', 'reduce'] as const) {
   test(`price jumps keep the trail attached to the pill with ${reducedMotion} motion`, async ({ page }) => {
     const baseTime = 1_800_000_000_000;
     await page.emulateMedia({ reducedMotion });
-    await page.clock.install({ time: baseTime });
+    await page.clock.install({ time: baseTime - 60_000 });
     await page.clock.pauseAt(baseTime);
     const feed = await mockMarket(page, { now: () => baseTime });
     await page.route('https://api.hyperliquid.xyz/info', (route) => route.fulfill({ json: [] }));
@@ -257,6 +272,7 @@ for (const reducedMotion of ['no-preference', 'reduce'] as const) {
     await page.goto('/');
     await expect(page.getByTestId('header-price')).toHaveAttribute('data-price', '67001.50');
     await page.clock.runFor(400);
+    await expect(page.getByTestId('price')).toHaveAttribute('aria-label', 'Bitcoin 67001.50 US dollars');
     await page.evaluate(() => { (window as unknown as { __trailFrames: unknown[] }).__trailFrames = []; });
     // The final update also adds a digit, changing the animated pill's width.
     for (const [index, price] of [67_101.5, 67_151.5, 100_001.5].entries()) {
@@ -303,7 +319,7 @@ test('Android installation acceptance announces status and restores trigger focu
   await mockPlatform(page, 'Mozilla/5.0 (Linux; Android 15) AppleWebKit/537.36 Chrome/120 Mobile Safari/537.36', 'Linux armv8l');
   await mockMarket(page);
   await page.goto('/');
-  await expect(page.locator('main.screensaver')).toBeVisible();
+  await expect(page.getByRole('status')).toContainText('Live');
   await page.evaluate(() => {
     const host = window as unknown as { __installPromptCount: number };
     host.__installPromptCount = 0;
@@ -314,9 +330,8 @@ test('Android installation acceptance announces status and restores trigger focu
     });
     window.dispatchEvent(event);
   });
-  await revealControls(page);
   const trigger = page.getByRole('button', { name: /Install/ });
-  await trigger.click();
+  await clickControl(page, trigger, { attr: 'aria-expanded', value: 'true' });
   await page.getByRole('button', { name: 'Install for Android', exact: true }).click();
   await expect.poll(() => page.evaluate(() => (window as unknown as { __installPromptCount: number }).__installPromptCount)).toBe(1);
   await expect(page.getByRole('dialog')).toHaveCount(0);
@@ -328,7 +343,7 @@ test('Android installation dismissal keeps a useful status and dialog focus', as
   await mockPlatform(page, 'Mozilla/5.0 (Linux; Android 15) AppleWebKit/537.36 Chrome/120 Mobile Safari/537.36', 'Linux armv8l');
   await mockMarket(page);
   await page.goto('/');
-  await expect(page.locator('main.screensaver')).toBeVisible();
+  await expect(page.getByRole('status')).toContainText('Live');
   await page.evaluate(() => {
     const event = new Event('beforeinstallprompt');
     Object.assign(event, {
@@ -337,8 +352,7 @@ test('Android installation dismissal keeps a useful status and dialog focus', as
     });
     window.dispatchEvent(event);
   });
-  await revealControls(page);
-  await page.getByRole('button', { name: /Install/ }).click();
+  await clickControl(page, page.getByRole('button', { name: /Install/ }), { attr: 'aria-expanded', value: 'true' });
   await page.getByRole('button', { name: 'Install for Android', exact: true }).click();
   const dialog = page.getByRole('dialog');
   await expect(dialog.getByRole('status')).toContainText('Installation dismissed.');
@@ -371,9 +385,9 @@ test('desktop settings use dialog semantics, restore focus, and close only on a 
   });
   await mockMarket(page);
   await page.goto('/');
-  await revealControls(page);
+  await expect(page.getByRole('status')).toContainText('Live');
   const trigger = page.getByRole('button', { name: /Settings/ });
-  await trigger.click();
+  await clickControl(page, trigger, { attr: 'aria-expanded', value: 'true' });
   const dialog = page.getByRole('dialog', { name: 'Screensaver settings' });
   const idle = page.getByLabel('Start when my computer is idle');
   await expect(idle).toBeVisible();
@@ -388,8 +402,7 @@ test('desktop settings use dialog semantics, restore focus, and close only on a 
   await page.getByRole('button', { name: 'Close settings' }).click();
   await expect(dialog).toHaveCount(0);
   await expect(trigger).toBeFocused();
-  await revealControls(page);
-  await trigger.click();
+  await clickControl(page, trigger, { attr: 'aria-expanded', value: 'true' });
   await page.mouse.click(0, 0);
   await expect(dialog).toHaveCount(0);
   await expect(trigger).toBeFocused();
@@ -448,8 +461,7 @@ test('reduced transparency keeps materials opaque and removes backdrop filters',
     reference.remove();
     return elements.every((element) => getComputedStyle(element).backgroundColor === background);
   })).toBe(true);
-  await revealControls(page);
-  await page.getByRole('button', { name: /Install/ }).click();
+  await clickControl(page, page.getByRole('button', { name: /Install/ }), { attr: 'aria-expanded', value: 'true' });
   const dialog = page.getByRole('dialog');
   await expect(dialog).toBeVisible();
   expect(await dialog.evaluate((element) => getComputedStyle(element, '::backdrop').backdropFilter)).toBe('none');
@@ -512,9 +524,17 @@ test.describe('coarse-pointer accessibility', () => {
     });
     await mockMarket(page);
     await page.goto('/');
+    await expect(page.getByRole('status')).toContainText('Live');
     await expect(page.getByRole('button', { name: 'Controls', exact: true })).toHaveCount(0);
-    await page.touchscreen.tap(40, 100);
-    await page.getByRole('button', { name: /Settings/ }).tap();
+    const settings = page.getByRole('button', { name: /Settings/ });
+    await expect(async () => {
+      if ((await settings.getAttribute('aria-expanded', { timeout: 2_000 })) === 'true') return;
+      await page.touchscreen.tap(40, 100);
+      await expect(page.locator('.display-controls')).toHaveCSS('opacity', '1', { timeout: 2_000 });
+      if ((await settings.getAttribute('aria-expanded', { timeout: 2_000 })) === 'true') return;
+      await settings.tap({ timeout: 4_500 });
+      await expect(settings).toHaveAttribute('aria-expanded', 'true', { timeout: 2_000 });
+    }).toPass({ timeout: 20_000 });
     const select = page.getByLabel('Wait before starting');
     await expect(select).toBeVisible();
     await expect(select).toHaveCSS('font-size', '16px');
@@ -530,9 +550,9 @@ test('selected chart window retains a forced-colors indicator', async ({ page })
   await page.emulateMedia({ forcedColors: 'active' });
   await mockMarket(page);
   await page.goto('/');
-  await revealControls(page);
+  await expect(page.getByRole('status')).toContainText('Live');
   const selected = page.getByRole('button', { name: '1H', exact: true });
-  await selected.click();
+  await clickControl(page, selected, { attr: 'aria-pressed', value: 'true' });
   await expect(selected).toHaveAttribute('aria-pressed', 'true');
   await expect(selected).toHaveCSS('border-bottom-width', '2px');
   await expect(selected).toHaveCSS('outline-style', 'solid');
@@ -557,11 +577,14 @@ test('history failure does not prevent fresh streaming prices', async ({ page })
 test('disconnect preserves the last price; reconnect restores streaming', async ({ page }) => {
   const baseTime = 1_800_000_000_000;
   let now = baseTime;
-  await page.clock.install({ time: baseTime });
+  await page.clock.install({ time: baseTime - 60_000 });
   await page.clock.pauseAt(baseTime);
   const feed = await mockMarket(page, { now: () => now });
   await page.goto('/');
   await expect(page.getByRole('status')).toContainText('Live');
+  // Advance past React's 300ms Suspense fallback throttle so lazy LiveChart always commits.
+  now += 350;
+  await page.clock.runFor(350);
   await expect(page.getByTestId('price')).toHaveAttribute('aria-label', 'Bitcoin 67001.50 US dollars');
   await page.context().setOffline(true);
   feed.close();
@@ -673,8 +696,8 @@ test('Solana installation links back to the Solana download row', async ({ page 
   await mockPlatform(page, 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7)', 'MacIntel');
   await mockMarket(page, { symbol: 'SOL', price: 154.25 });
   await page.goto('/?asset=SOL');
-  await revealControls(page);
-  await page.getByRole('button', { name: /Install/ }).click();
+  await expect(page.getByRole('status')).toContainText('Live');
+  await clickControl(page, page.getByRole('button', { name: /Install/ }), { attr: 'aria-expanded', value: 'true' });
   await expect(page.getByRole('heading', { name: 'Keep Solana in view.' })).toBeVisible();
   await expect(page.getByRole('link', { name: 'View downloads for macOS (opens in a new tab)', exact: true })).toHaveAttribute('href', 'https://bloxwap.github.io/screensaver/?platform=macos#solana');
 });
@@ -706,9 +729,8 @@ test('wake lock remains opt-in and recovers when visibility changes during a pen
   await page.goto('/');
   await expect(page.getByRole('status')).toContainText('Live');
   expect(await page.evaluate(() => (window as unknown as { __wake: WakeState }).__wake.requests)).toBe(0);
-  await revealControls(page, 120, 200);
   const awake = page.getByRole('button', { name: 'Keep screen awake' });
-  await awake.click();
+  await clickControl(page, awake, { attr: 'aria-pressed', value: 'true' }, 120, 200);
   await expect.poll(() => page.evaluate(() => (window as unknown as { __wake: WakeState }).__wake.requests)).toBe(1);
   await page.evaluate(() => {
     const state = (window as unknown as { __wake: WakeState }).__wake;
@@ -725,8 +747,7 @@ test('wake lock remains opt-in and recovers when visibility changes during a pen
   });
   await expect.poll(() => page.evaluate(() => (window as unknown as { __wake: WakeState }).__wake.requests)).toBe(2);
   await expect(awake).toHaveAttribute('aria-pressed', 'true');
-  await revealControls(page, 120, 200);
-  await awake.click();
+  await clickControl(page, awake, { attr: 'aria-pressed', value: 'false' }, 120, 200);
   await expect.poll(() => page.evaluate(() => (window as unknown as { __wake: WakeState }).__wake.secondReleases)).toBe(1);
   await expect(awake).toHaveAttribute('aria-pressed', 'false');
 });
