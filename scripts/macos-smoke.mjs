@@ -58,7 +58,10 @@ try {
   try {
     const executable = join(scratchDir, 'MacScreenSaverSmoke');
     const target = `${values.arch === 'arm64' ? 'arm64' : 'x86_64'}-apple-macos13.0`;
+    const moduleCacheDirectory = join(root, '.cache', 'native-macos', `module-cache-${values.arch}`);
+    await mkdir(moduleCacheDirectory, { recursive: true });
     await run('xcrun', ['swiftc', '-swift-version', '5', '-target', target,
+      '-module-cache-path', moduleCacheDirectory,
       '-framework', 'AppKit', '-framework', 'ScreenSaver', '-framework', 'WebKit',
       join(root, 'native/tests/MacScreenSaverSmoke.swift'), '-o', executable], 120_000);
     const planPath = join(scratchDir, 'plan.json');

@@ -78,6 +78,9 @@ test('Swift compile plan produces a Mach-O bundle for the exact public architect
     assert.equal(following('-target'), `${target}-apple-macosx13.0`);
     assert.equal(following('-module-name'), 'BloxwapSOLScreensaver');
     assert.equal(following('-sdk'), '/SDK/MacOSX.sdk');
+    assert.equal(following('-module-cache-path'), plan.moduleCacheDirectory);
+    assert.equal(plan.moduleCacheDirectory, macOSBuildPlan({ asset: 'BTC', arch }).moduleCacheDirectory);
+    assert.notEqual(plan.workDirectory, macOSBuildPlan({ asset: 'BTC', arch }).workDirectory);
     assert.equal(following('-Xlinker'), '-bundle');
     assert.ok(args.includes('-dead_strip'));
     assert.ok(args.includes('-x'));

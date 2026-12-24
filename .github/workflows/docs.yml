@@ -3,6 +3,16 @@ name: Website
 on:
   push:
     branches: [main]
+    paths-ignore:
+      - 'native/**'
+      - 'README.md'
+      - 'RELEASE.md'
+      - 'SECURITY.md'
+      - '.github/SIGNING.md'
+      - '.github/planning/**'
+      - 'renovate.json'
+      - '.github/workflows/desktop.yml'
+      - '.github/workflows/security-*.yml'
   pull_request:
   workflow_dispatch:
     inputs:
@@ -46,17 +56,78 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          fetch-depth: ${{ github.event_name == 'pull_request' && '2' || '1' }}
           persist-credentials: false
+      - name: Check website-relevant changes
+        id: changes
+        if: github.event_name == 'pull_request'
+        shell: bash
+        run: |
+          if ! git rev-parse --verify --quiet HEAD^1 >/dev/null || ! git -c core.quotepath=false diff --name-only -z HEAD^1 HEAD > "$RUNNER_TEMP/pr-changed.z"; then
+            echo "should_run=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          changed=0
+          relevant=0
+          while IFS= read -r -d '' file; do
+            changed=1
+            case "$file" in
+              native/*|README.md|RELEASE.md|SECURITY.md|.github/SIGNING.md|.github/planning/*|renovate.json|.github/workflows/desktop.yml|.github/workflows/security-*.yml)
+                ;;
+              *)
+                relevant=1
+                break
+                ;;
+            esac
+          done < "$RUNNER_TEMP/pr-changed.z"
+          if [ "$changed" -eq 0 ] || [ "$relevant" -eq 1 ]; then
+            echo "should_run=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "Skipping website build and Playwright suites: PR only touches non-website paths."
+            echo "should_run=false" >> "$GITHUB_OUTPUT"
+          fi
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        if: github.event_name != 'pull_request' || steps.changes.outputs.should_run == 'true'
         with:
           node-version: '24'
           package-manager-cache: false
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        if: github.event_name != 'pull_request' || steps.changes.outputs.should_run == 'true'
         with:
           bun-version: '1.4.4'
           no-cache: true
-      - run: bun install --frozen-lockfile
+      - if: github.event_name != 'pull_request' || steps.changes.outputs.should_run == 'true'
+        run: bun install --frozen-lockfile
+      - name: Install Chromium and build site in parallel
+        if: github.event_name == 'pull_request' && steps.changes.outputs.should_run == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          rc=0
+          (bun run playwright install --with-deps --only-shell chromium) & p_pw=$!
+          (
+            node scripts/fetch-release.mjs & p1=$!
+            bun run test & p2=$!
+            bun run docs:check & p3=$!
+            brc=0
+            wait "$p1" || brc=1
+            wait "$p2" || brc=1
+            wait "$p3" || brc=1
+            if [ "$brc" -ne 0 ]; then exit "$brc"; fi
+            bun run docs:build
+          ) & p_build=$!
+          wait "$p_pw" || rc=1
+          wait "$p_build" || rc=1
+          exit "$rc"
+      - name: Run Chromium browser and site tests
+        if: github.event_name == 'pull_request' && steps.changes.outputs.should_run == 'true'
+        shell: bash
+        run: |
+          bun run test:browser --project=chromium --workers=4
+          bun run test:site --project=site-chromium --workers=4
       - name: Resolve verified downloads, run unit tests, and check docs
+        if: github.event_name != 'pull_request'
         env:
           GH_TOKEN: ${{ github.token }}
           RELEASE_TAG: ${{ inputs.release_tag }}
@@ -77,8 +148,10 @@ jobs:
           wait "$p3" || rc=1
           exit "$rc"
       # docs:build also runs the app build used by the browser tests.
-      - run: bun run docs:build
+      - if: github.event_name != 'pull_request'
+        run: bun run docs:build
       - name: Ensure Playwright browsers are installed
+        if: github.event_name != 'pull_request'
         shell: bash
         run: |
           if ! node --input-type=module <<'NODE'
@@ -100,10 +173,11 @@ jobs:
             fi
           fi
       - name: Run browser and site tests in parallel
+        if: github.event_name != 'pull_request'
         shell: bash
         run: |
           rc=0
-          (bun run test:browser --workers=2) & p1=$!
+          (bun run test:browser --workers=4) & p1=$!
           (bun run test:site --workers=2) & p2=$!
           wait "$p1" || rc=1
           wait "$p2" || rc=1
@@ -116,6 +190,94 @@ jobs:
         if: failure()
         with:
           name: website-failures
+          path: |
+            test-results/
+            playwright-report/
+          if-no-files-found: ignore
+
+  pr-webkit:
+    # Security: isolate unreviewed PR WebKit tests onto ephemeral GitHub-hosted runners and never run fork PRs.
+    if: github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository
+    name: WebKit mobile (${{ matrix.shard }}/2)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2]
+    env:
+      NEXT_PUBLIC_BASE_PATH: /screensaver
+      NEXT_TELEMETRY_DISABLED: '1'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: '2'
+          persist-credentials: false
+      - name: Check website-relevant changes
+        id: changes
+        shell: bash
+        run: |
+          if ! git rev-parse --verify --quiet HEAD^1 >/dev/null || ! git -c core.quotepath=false diff --name-only -z HEAD^1 HEAD > "$RUNNER_TEMP/pr-changed.z"; then
+            echo "should_run=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          changed=0
+          relevant=0
+          while IFS= read -r -d '' file; do
+            changed=1
+            case "$file" in
+              native/*|README.md|RELEASE.md|SECURITY.md|.github/SIGNING.md|.github/planning/*|renovate.json|.github/workflows/desktop.yml|.github/workflows/security-*.yml)
+                ;;
+              *)
+                relevant=1
+                break
+                ;;
+            esac
+          done < "$RUNNER_TEMP/pr-changed.z"
+          if [ "$changed" -eq 0 ] || [ "$relevant" -eq 1 ]; then
+            echo "should_run=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "Skipping WebKit mobile tests: PR only touches non-website paths."
+            echo "should_run=false" >> "$GITHUB_OUTPUT"
+          fi
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        if: steps.changes.outputs.should_run == 'true'
+        with:
+          node-version: '24'
+          package-manager-cache: false
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        if: steps.changes.outputs.should_run == 'true'
+        with:
+          bun-version: '1.4.4'
+          no-cache: true
+      - if: steps.changes.outputs.should_run == 'true'
+        run: bun install --frozen-lockfile
+      - name: Install WebKit and build site in parallel
+        if: steps.changes.outputs.should_run == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          rc=0
+          (bun run playwright install --with-deps webkit) & p_pw=$!
+          (node scripts/fetch-release.mjs && bun run docs:build) & p_build=$!
+          wait "$p_pw" || rc=1
+          wait "$p_build" || rc=1
+          exit "$rc"
+      - name: Run WebKit mobile browser and site tests
+        if: steps.changes.outputs.should_run == 'true'
+        env:
+          SHARD: ${{ matrix.shard }}
+        shell: bash
+        run: |
+          bun run test:browser --project=webkit-mobile --workers=4 --shard="${SHARD}/2"
+          bun run test:site --project=site-webkit-mobile --workers=4 --shard="${SHARD}/2"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: failure()
+        with:
+          name: website-webkit-failures-${{ matrix.shard }}
           path: |
             test-results/
             playwright-report/

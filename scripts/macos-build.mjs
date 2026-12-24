@@ -84,6 +84,7 @@ export function macOSBuildPlan(input = {}) {
     resources: path.join(bundle, 'Contents/Resources'),
     sourceDirectory: path.join(options.projectRoot, 'native/macos'),
     workDirectory: path.join(options.projectRoot, '.cache/native-macos', `${options.asset.slug}-${options.arch}`),
+    moduleCacheDirectory: path.join(options.projectRoot, '.cache/native-macos', `module-cache-${options.arch}`),
   };
 }
 
@@ -122,7 +123,7 @@ export function swiftArguments(plan, sdk, sources) {
     '-module-name', plan.moduleName,
     '-sdk', sdk,
     '-target', `${plan.swiftArchitecture}-apple-macosx${MINIMUM_SYSTEM_VERSION}`,
-    '-module-cache-path', path.join(plan.workDirectory, 'module-cache'),
+    '-module-cache-path', plan.moduleCacheDirectory ?? path.join(plan.workDirectory, 'module-cache'),
     '-framework', 'ScreenSaver', '-framework', 'AppKit', '-framework', 'WebKit',
     // swiftc normally emits a dylib; the screen saver engine loads MH_BUNDLE plugins.
     '-Xlinker', '-bundle',
@@ -195,6 +196,7 @@ export async function buildMacOS(input = {}, { run = execute, host = process.pla
     mkdir(path.dirname(plan.binary), { recursive: true }),
     mkdir(plan.resources, { recursive: true }),
     mkdir(plan.workDirectory, { recursive: true }),
+    mkdir(plan.moduleCacheDirectory, { recursive: true }),
   ]);
   await Promise.all([
     cp(renderer, path.join(plan.resources, 'dist'), {

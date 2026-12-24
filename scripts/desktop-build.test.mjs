@@ -76,10 +76,17 @@ test('Windows preview and stable configuration have explicit signing policies', 
   const input = { asset: 'BTC', platform: 'windows', arch: 'x64' };
   const preview = desktopConfig({ ...input, channel: 'preview' }, {});
   assert.equal(preview.win.forceCodeSigning, false);
+  assert.equal(preview.nsis.differentialPackage, false);
   const stable = desktopConfig({ ...input, channel: 'stable' }, {});
   assert.equal(stable.win.forceCodeSigning, true);
+  assert.equal(stable.nsis.differentialPackage, false);
   assert.deepEqual(stable.win.signtoolOptions.signingHashAlgorithms, ['sha256']);
   assert.equal(stable.win.signtoolOptions.rfc3161TimeStampServer, 'https://timestamp.digicert.com');
+
+  const linuxInput = { asset: 'BTC', platform: 'linux', arch: 'x64' };
+  assert.equal(desktopConfig({ ...linuxInput, channel: 'preview' }, {}).deb, undefined);
+  assert.deepEqual(desktopConfig({ ...linuxInput, channel: 'preview' }, { SCREENSAVER_FAST_DEB_COMPRESSION: '1' }).deb, { compression: 'gz' });
+  assert.equal(desktopConfig({ ...linuxInput, channel: 'stable' }, { SCREENSAVER_FAST_DEB_COMPRESSION: '1' }).deb, undefined);
 });
 
 async function fixture(t) {

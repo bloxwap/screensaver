@@ -57,6 +57,7 @@ function desktopConfig(input = {}, environment = process.env) {
   const artifactName = `${options.artifactPrefix}.\${ext}`;
   const target = (name) => ({ target: name, arch: [options.arch] });
   const stable = options.channel === 'stable';
+  const env = environment ?? {};
   return {
     appId: options.appId,
     productName: options.productName,
@@ -72,7 +73,8 @@ function desktopConfig(input = {}, environment = process.env) {
     artifactName,
     win: { target: [target('nsis')], executableName: options.identity, icon: path.join(options.projectRoot, 'public/icon-512.png'), artifactName, forceCodeSigning: stable, ...(stable ? { signtoolOptions: { signingHashAlgorithms: ['sha256'], rfc3161TimeStampServer: 'https://timestamp.digicert.com' } } : {}) },
     linux: { target: [target('AppImage'), target('deb')], executableName: options.identity, category: 'Utility', icon: path.join(options.projectRoot, 'public/icon-512.png'), maintainer: 'Bloxwap <support@bloxwap.com>', artifactName },
-    nsis: { oneClick: false, allowToChangeInstallationDirectory: true, perMachine: false, deleteAppDataOnUninstall: false, uninstallDisplayName: options.productName, artifactName },
+    ...(env.SCREENSAVER_FAST_DEB_COMPRESSION === '1' && !stable ? { deb: { compression: 'gz' } } : {}),
+    nsis: { oneClick: false, allowToChangeInstallationDirectory: true, perMachine: false, deleteAppDataOnUninstall: false, uninstallDisplayName: options.productName, artifactName, differentialPackage: false },
   };
 }
 
