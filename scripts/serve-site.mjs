@@ -56,7 +56,7 @@ export async function main() {
   const root = resolve(fileURLToPath(new URL('../', import.meta.url)), 'apps/docs/out');
   let build;
   try { build = JSON.parse(await readFile(resolve(root, '_build.json'), 'utf8')); }
-  catch { throw new Error('Build the website first with npm run docs:build.'); }
+  catch { throw new Error('Build the website first with bun run docs:build.'); }
   const basePath = validateBasePath(build.basePath);
   const port = Number(process.env.PORT ?? 3907);
   const host = process.env.HOST ?? '127.0.0.1';

@@ -32,7 +32,7 @@ on:
   workflow_dispatch:
     inputs:
       publish:
-        description: Publish a complete unsigned preview release and refresh the website
+        description: Publish a complete unsigned preview release
         type: boolean
         default: true
 

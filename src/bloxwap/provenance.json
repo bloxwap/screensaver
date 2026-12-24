@@ -19,7 +19,7 @@
       "source": "packages/trading-core/src/chart-math.ts",
       "destination": "src/bloxwap/chart-math.ts",
       "sourceSha256": "34226a1f68b7e6e85fbbae5b457942566770f828415313541dc0cd2fc558396a",
-      "sha256": "34226a1f68b7e6e85fbbae5b457942566770f828415313541dc0cd2fc558396a"
+      "sha256": "93cdcb7bd723e7a0e7cd9cfe25c5d301ceb922fd3dd40fafa014d8af8855a7eb"
     },
     {
       "source": "packages/ui/src/components/brand-wordmark.tsx",

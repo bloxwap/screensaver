@@ -53,7 +53,7 @@ function desktopOptions(input = {}, environment = process.env) {
 
 function desktopConfig(input = {}, environment = process.env) {
   const options = desktopOptions(input, environment);
-  if (options.platform === 'macos') throw new Error('Mac distribution uses a native .saver bundle. Run npm run desktop:dist -- --asset BTC --arch arm64.');
+  if (options.platform === 'macos') throw new Error('Mac distribution uses a native .saver bundle. Run bun run desktop:dist -- --asset BTC --arch arm64.');
   const artifactName = `${options.artifactPrefix}.\${ext}`;
   const target = (name) => ({ target: name, arch: [options.arch] });
   const stable = options.channel === 'stable';

@@ -31,7 +31,7 @@ Archived macOS downloads labeled **App** are older `0.1.x` desktop apps, not nat
 
 `0.2.1` is a public unsigned preview; operating systems may show publisher warnings or block installation. Stable macOS and Windows releases require signing and verification. See [GitHub Releases](https://github.com/bloxwap/screensaver/releases) and the [release guide](RELEASE.md).
 
-macOS 13 is the native build target, not certification of every system version. Standalone native-bundle checks do not establish sustained rendering in System Settings or the `legacyScreenSaver` host; that verification remains open. See the [macOS host compatibility note](https://bloxwap.github.io/screensaver/docs/troubleshooting/#macos-host-compatibility).
+macOS 13 is the native build target, not certification of every system version. Standalone native-bundle checks pass on macOS 15.7.9 and macOS 27.2.1, but direct `legacyScreenSaver` host testing on macOS 27.2.1 reproduced Apple's FB22353950 occlusion/freeze bug, leaving sustained rendering on macOS 26.4+ blocked on Apple's host fix. See the [macOS host compatibility note](https://bloxwap.github.io/screensaver/docs/troubleshooting/#macos-host-compatibility).
 
 ## Usage
 
@@ -63,7 +63,7 @@ Requires Bun and Node.js 24 or newer. This repository is a Bun workspace (`apps/
 | `native/` | Native macOS `ScreenSaverView`/`WKWebView` `.saver` bundle source and smoke harness |
 | `desktop/` | Windows and Linux Electron desktop shell and tray host |
 | `apps/docs/` | Next.js and Fumadocs download and documentation website |
-| `config/` | Edition asset catalog (`assets.json`) and release manifest (`releases.json`) |
+| `config/` | Edition asset catalog (`assets.json`), release manifest (`releases.json`), and font licenses (`licenses/`) |
 | `scripts/` | Build, packaging, signing verification, and site-check scripts |
 | `tests/` | Playwright browser and static-site verification suites |
 
@@ -92,7 +92,7 @@ bun run check:site
 bun run test:site
 ```
 
-Use `bun run coverage` to run the unit test suite with 100% coverage thresholds.
+Use `bun run coverage` to run the unit test suite with Node's coverage report.
 
 ### Desktop builds
 

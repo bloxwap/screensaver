@@ -182,7 +182,7 @@ export async function buildMacOS(input = {}, { run = execute, host = process.pla
   if (host !== 'darwin') throw new Error('Native .saver bundles require a macOS build host with Xcode command-line tools.');
   const plan = macOSBuildPlan(input);
   const renderer = path.join(plan.projectRoot, 'dist');
-  if (!(await stat(path.join(renderer, 'index.html')).catch(() => null))?.isFile()) throw new Error('Missing dist/index.html. Run npm run build or omit --skip-build.');
+  if (!(await stat(path.join(renderer, 'index.html')).catch(() => null))?.isFile()) throw new Error('Missing dist/index.html. Run bun run build or omit --skip-build.');
   const sources = (await readdir(plan.sourceDirectory)).filter((file) => file.endsWith('.swift')).sort().map((file) => path.join(plan.sourceDirectory, file));
   if (sources.length === 0) throw new Error('No native screen saver Swift sources found.');
   const sdk = run('xcrun', ['--show-sdk-path']);

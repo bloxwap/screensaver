@@ -30,15 +30,15 @@ The `0.2.x` Mac release uses a native `ScreenSaverView` + `WKWebView` `.saver` b
 ## Local verification
 
 ```sh
-npm ci
-npm test
-npm run build
-npm run docs:check
-npm run docs:build
-npx playwright install chromium webkit
-npm run test:browser
-npm run test:site
-npm run docs:preview
+bun install --frozen-lockfile
+bun run test
+bun run build
+bun run docs:check
+bun run docs:build
+bunx playwright install chromium webkit
+bun run test:browser
+bun run test:site
+bun run docs:preview
 ```
 
 The static site is served at `http://127.0.0.1:3907/screensaver/`. Verify preview URLs, downloads, and internal links at that base path. See [RELEASE.md](../../RELEASE.md) for publication, rollback, and final evidence.

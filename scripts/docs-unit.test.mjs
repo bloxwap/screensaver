@@ -1,5 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
 import { mkdtemp, mkdir, readFile, rm, writeFile } from 'node:fs/promises';
 import net from 'node:net';
 import os from 'node:os';
@@ -244,5 +245,15 @@ test('apps/docs hig-subset.css defines every HIG component class used by the doc
   const subset = await readFile(new URL('../apps/docs/app/hig-subset.css', import.meta.url), 'utf8');
   for (const cls of ['.hig-button', '.hig-link', '.hig-surface', '.hig-alert', '.hig-empty-state', '.hig-empty-state-icon', '.hig-sr-only']) {
     assert.ok(subset.includes(cls), `apps/docs/app/hig-subset.css is missing ${cls}`);
+  }
+});
+
+test('src/bloxwap/provenance.json SHA-256 hashes match every checked-in design asset', async () => {
+  const provenance = JSON.parse(await readFile(new URL('../src/bloxwap/provenance.json', import.meta.url), 'utf8'));
+  assert.ok(Array.isArray(provenance.files) && provenance.files.length > 0);
+  for (const entry of provenance.files) {
+    const content = await readFile(new URL(`../${entry.destination}`, import.meta.url));
+    const actual = createHash('sha256').update(content).digest('hex');
+    assert.equal(actual, entry.sha256, `provenance SHA-256 mismatch for ${entry.destination}`);
   }
 });
