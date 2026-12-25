@@ -94,10 +94,12 @@ async function mockMarket(page: Page, options: {
   };
 }
 
+let revealStep = 0;
+
 async function revealControls(page: Page, x = 40, y = 100) {
   await expect(async () => {
-    await page.mouse.move(x, y);
-    await page.mouse.move(x + 1, y + 1);
+    const offset = revealStep++ % 2;
+    await page.mouse.move(x + offset, y + offset);
     await expect(page.locator('.display-controls')).toHaveCSS('opacity', '1', { timeout: 2_000 });
   }).toPass({ timeout: 10_000 });
 }
@@ -158,10 +160,18 @@ test('SDK updates price and chart, QR points to BTC, and install controls work',
   await clickControl(page, page.getByRole('button', { name: '1H', exact: true }), { attr: 'aria-pressed', value: 'true' });
   await expect(page.getByRole('region', { name: /last 60 minutes/ })).toBeVisible();
   await expect(page.getByRole('button', { name: '1H', exact: true })).toHaveAttribute('aria-pressed', 'true');
+  // Clicking or scrolling controls into view must never shift the screensaver container horizontally.
+  expect(await page.evaluate(() => {
+    const main = document.querySelector('main.screensaver')!;
+    main.scrollLeft = 50;
+    document.querySelector('#screensaver-controls button:last-of-type')?.scrollIntoView({ inline: 'end' });
+    return main.scrollLeft;
+  })).toBe(0);
   const marker = await page.locator('.current-marker').boundingBox();
   const plot = await page.locator('.chart-plot').boundingBox();
-  expect(marker!.x + marker!.width).toBeCloseTo(plot!.width - 8, 0);
-  expect(marker!.y + marker!.height / 2).toBeCloseTo(plot!.height / 2, 0);
+  expect(plot!.x).toBe(0);
+  expect(marker!.x + marker!.width).toBeCloseTo(plot!.x + plot!.width - 8, 0);
+  expect(marker!.y + marker!.height / 2).toBeCloseTo(plot!.y + plot!.height / 2, 0);
   await expect(page.locator('.asset-pill img')).toHaveAttribute('src', /brand\/BTC.svg$/);
   await expect(page.locator('.asset-symbol')).toHaveText('Bitcoin');
   await expect(page.locator('.asset-symbol')).toHaveCSS('border-right-width', '0px');
