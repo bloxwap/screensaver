@@ -120,6 +120,20 @@ export function writeSmoothPath(
   "worklet";
   const n = points.length;
   if (n === 0) return;
+  for (let i = 0; i < n; i++) {
+    const point = points[i];
+    if (!point || !Number.isFinite(point[0]) || !Number.isFinite(point[1])) {
+      const finite: [number, number][] = [];
+      for (let j = 0; j < n; j++) {
+        const candidate = points[j];
+        if (candidate && Number.isFinite(candidate[0]) && Number.isFinite(candidate[1])) {
+          finite.push([candidate[0], candidate[1]]);
+        }
+      }
+      if (finite.length > 0) writeSmoothPath(finite, sink);
+      return;
+    }
+  }
   sink.moveTo(points[0]![0], points[0]![1]);
   if (n === 1) return;
   if (n === 2) {

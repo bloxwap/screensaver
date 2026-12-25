@@ -403,6 +403,16 @@ test('release parsers reject null/malformed payloads without TypeError and refus
   await assert.rejects(fetchReleaseManifest(null, { fetchImpl: async () => new Response('{}') }), notTypeError(/Invalid GitHub release payload/));
   await assert.rejects(fetchReleaseManifest({ draft: false, assets: [null] }, { fetchImpl: async () => new Response('{}') }), notTypeError(/no verified manifest/));
   await assert.rejects(fetchReleaseManifest({ draft: false, assets: 'invalid' }, { fetchImpl: async () => new Response('{}') }), notTypeError(/no verified manifest/));
+  for (const badSize of [undefined, null, 0, -1, Number.NaN, Number.POSITIVE_INFINITY, '100']) {
+    await assert.rejects(fetchReleaseManifest({
+      draft: false,
+      tag_name: 'v0.2.1',
+      assets: [
+        { name: 'release-manifest.json', browser_download_url: 'https://github.com/bloxwap/screensaver/releases/download/v0.2.1/release-manifest.json', size: badSize },
+        { name: 'SHA256SUMS', browser_download_url: 'https://github.com/bloxwap/screensaver/releases/download/v0.2.1/SHA256SUMS', size: 10 },
+      ],
+    }, { fetchImpl: async () => new Response('{}') }), notTypeError(/unexpectedly large/));
+  }
 
   const data = manifest();
   assert.throws(() => verifyReleaseAssets(data, null), notTypeError(/Invalid GitHub release payload/));

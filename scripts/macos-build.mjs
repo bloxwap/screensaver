@@ -68,8 +68,9 @@ export async function verifyDiskImage(image, { run = execute, pause = delay, rep
 }
 
 export function macOSBuildPlan(input = {}) {
-  if (input.platform && input.platform !== 'macos') throw new Error('Native screen saver bundles are only built for macos.');
-  const options = desktopOptions({ ...input, platform: 'macos' });
+  const optionsInput = input ?? {};
+  if (optionsInput.platform && optionsInput.platform !== 'macos') throw new Error('Native screen saver bundles are only built for macos.');
+  const options = desktopOptions({ ...optionsInput, platform: 'macos' });
   const moduleName = `Bloxwap${options.asset.symbol}Screensaver`;
   const bundle = path.join(options.outputDirectory, `${options.productName}.saver`);
   return {
@@ -113,6 +114,7 @@ function escapeXML(value) {
 }
 
 export function metadataPlist(metadata) {
+  if (!metadata || typeof metadata !== 'object') throw new Error('Invalid bundle metadata.');
   const entries = Object.entries(metadata).map(([key, value]) => `  <key>${escapeXML(key)}</key>\n  ${typeof value === 'boolean' ? `<${value ? 'true' : 'false'}/>` : `<string>${escapeXML(value)}</string>`}`).join('\n');
   return `<?xml version="1.0" encoding="UTF-8"?>\n<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">\n<plist version="1.0">\n<dict>\n${entries}\n</dict>\n</plist>\n`;
 }

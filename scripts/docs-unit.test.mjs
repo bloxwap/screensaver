@@ -257,3 +257,13 @@ test('src/bloxwap/provenance.json SHA-256 hashes match every checked-in design a
     assert.equal(actual, entry.sha256, `provenance SHA-256 mismatch for ${entry.destination}`);
   }
 });
+
+test('apps/docs release helpers tolerate null and malformed inputs without throwing TypeError', () => {
+  assert.equal(downloadKind(null), 'application');
+  assert.equal(downloadKind(undefined), 'application');
+  assert.equal(isNativeMacDownload(null), false);
+  assert.equal(isNativeMacDownload(undefined), false);
+  assert.equal(macInstallationSummary(null), null);
+  assert.equal(macInstallationSummary(undefined), null);
+  assert.equal(macInstallationSummary([null, { platform: 'macos', kind: 'screensaver' }]), 'Mac downloads install a native .saver in your system screen saver settings.');
+});

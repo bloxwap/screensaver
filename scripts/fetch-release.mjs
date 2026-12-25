@@ -26,7 +26,10 @@ export async function fetchReleaseManifest(release, { fetchImpl = fetch } = {}) 
   if (typeof release.tag_name !== 'string' || !release.tag_name) throw new Error('Release has no tag name');
   const prefix = `https://github.com/${REPOSITORY}/releases/download/${encodeURIComponent(release.tag_name)}/`;
   if (manifestAsset.browser_download_url !== `${prefix}release-manifest.json` || checksumsAsset.browser_download_url !== `${prefix}SHA256SUMS`) throw new Error('Unexpected release metadata URL');
-  if (manifestAsset.size > 1_000_000 || checksumsAsset.size > 100_000) throw new Error('Release metadata is unexpectedly large');
+  if (
+    !Number.isSafeInteger(manifestAsset.size) || manifestAsset.size <= 0 || manifestAsset.size > 1_000_000
+    || !Number.isSafeInteger(checksumsAsset.size) || checksumsAsset.size <= 0 || checksumsAsset.size > 100_000
+  ) throw new Error('Release metadata is unexpectedly large');
   const manifest = validateManifest(await (await response(manifestAsset.browser_download_url, { fetchImpl })).json());
   verifyReleaseAssets(manifest, release);
   const checksums = await (await response(checksumsAsset.browser_download_url, { fetchImpl })).text();

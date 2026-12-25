@@ -18,7 +18,9 @@ function validateEdition(value) {
   return Object.freeze({ symbol: value.symbol, name: value.name, slug: value.slug });
 }
 
-function loadEdition({ isPackaged, desktopDirectory, requestedAsset = process.env.SCREENSAVER_ASSET }) {
+function loadEdition(input = {}) {
+  const { isPackaged, desktopDirectory, requestedAsset = process.env.SCREENSAVER_ASSET } = input ?? {};
+  if (typeof desktopDirectory !== 'string' || !desktopDirectory) throw new Error('Invalid desktop directory');
   if (isPackaged) {
     // A packaged edition never takes an asset override from the caller's environment.
     // Missing metadata is an invalid build, not an implicit Bitcoin edition.
@@ -33,6 +35,7 @@ function loadEdition({ isPackaged, desktopDirectory, requestedAsset = process.en
 
 function editionIdentity(value, appData, paths = path) {
   const edition = validateEdition(value);
+  if (typeof appData !== 'string' || !appData.trim()) throw new Error('Invalid application data directory');
   const appId = `com.bloxwap.screensaver.${edition.slug}`;
   const userData = paths.join(appData, appId);
   return Object.freeze({

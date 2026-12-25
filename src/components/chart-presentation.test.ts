@@ -170,6 +170,23 @@ test('buildChartPath keeps finite spacing and coordinates on degenerate dimensio
   );
   assert.equal(buffer.points.length, 2);
   for (const [x, y] of buffer.points) assert.ok(Number.isFinite(x) && Number.isFinite(y));
+
+  // Non-finite candle prices or chart dimensions are skipped instead of plotting synthetic 1e100 spikes.
+  buildChartPath(
+    buffer,
+    [{ time: 1_800_000_000, close: Number.NaN }, { time: 1_800_000_005, close: Number.POSITIVE_INFINITY }],
+    [],
+    { start: 1_799_999_900_000, end: 1_800_000_010_000, trailEnd: 800, pxPerSecond: 50, shownPrice: 67_000, height: 600, tickPixels: 44, windowMinutes: 0 },
+  );
+  assert.equal(buffer.points.length, 0);
+
+  buildChartPath(
+    buffer,
+    [{ time: 1_800_000_000, close: 67_000 }],
+    [],
+    { start: 1_799_999_900_000, end: 1_800_000_010_000, trailEnd: 800, pxPerSecond: 50, shownPrice: Number.NaN, height: 600, tickPixels: 44, windowMinutes: 0 },
+  );
+  assert.equal(buffer.points.length, 0);
 });
 
 test('advanceChartPresentation rejects non-finite prices, survives non-finite frameTimes, and never leaks ticks on NaN time', () => {

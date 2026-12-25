@@ -243,4 +243,8 @@ test('execute, verifyMacOSBundle, buildMacOS, and CLI guard enforce native bundl
   t.mock.restoreAll();
   assert.match(logged.join('\n'), /"kind": "screensaver"/);
   await assert.rejects(macosMain(['--platform', 'windows']), /only builds native Mac screen savers/);
+  assert.equal(macOSBuildPlan(null).asset.symbol, 'BTC');
+  for (const bad of [null, undefined, 123]) {
+    assert.throws(() => metadataPlist(bad), (err) => !(err instanceof TypeError) && /Invalid bundle metadata/.test(err.message));
+  }
 });

@@ -81,6 +81,7 @@ export function mergePoints(history: PricePoint[], live: PricePoint[], now: numb
 
 /** O(1) amortized tail update/append on an already-sorted series, with binary-insert fallback. */
 export function appendPoint(points: PricePoint[], point: PricePoint, now: number): PricePoint[] {
+  if (!Array.isArray(points)) return [];
   if (!Number.isFinite(now) || !point || typeof point !== 'object') return points;
   const minTime = (now - HISTORY_MS) / 1_000;
   const maxTime = now / 1_000 + 5;
@@ -129,12 +130,15 @@ export function candlePoints(candles: { t: number; T: number; c: string; s: stri
 
 export function feedStatus(snapshot: MarketSnapshot, now: number, online: boolean): FeedStatus {
   if (!online) return 'offline';
+  if (!snapshot || typeof snapshot !== 'object') return 'connecting';
   if (snapshot.connection === 'disconnected' || snapshot.connection === 'reconnecting') return 'reconnecting';
   if (snapshot.connection === 'connecting') return 'connecting';
   const quote = snapshot.quote;
   if (!quote) return 'connecting';
   if (
     !Number.isFinite(now)
+    || !Number.isFinite(quote.price)
+    || quote.price <= 0
     || !Number.isFinite(quote.time)
     || !Number.isFinite(quote.receivedAt)
     || !Number.isFinite(snapshot.connectedAt)

@@ -44,7 +44,20 @@ export function buildChartPath(
   },
 ): number {
   const { start, end, trailEnd, pxPerSecond, shownPrice, height, tickPixels, windowMinutes } = params;
-  const sampleStartSec = samples.length ? Math.floor(samples[0].t / 1_000) : Infinity;
+  let spacing = tickSpacingFor(shownPrice);
+  if (
+    !Number.isFinite(shownPrice)
+    || !Number.isFinite(height)
+    || !Number.isFinite(tickPixels)
+    || !Number.isFinite(trailEnd)
+    || !Number.isFinite(end)
+    || !Number.isFinite(pxPerSecond)
+    || pxPerSecond <= 0
+  ) {
+    buffer.points.length = 0;
+    return spacing;
+  }
+  const sampleStartSec = samples.length && Number.isFinite(samples[0].t) ? Math.floor(samples[0].t / 1_000) : Infinity;
   let candleEnd = 0;
   if (candles.length > 0 && candles[0].time < sampleStartSec) {
     if (candles[candles.length - 1].time < sampleStartSec) {
@@ -61,7 +74,6 @@ export function buildChartPath(
     }
   }
   const total = candleEnd + samples.length;
-  let spacing = tickSpacingFor(shownPrice);
   if (total === 0) {
     buffer.points.length = 0;
     return spacing;
@@ -96,8 +108,9 @@ export function buildChartPath(
   let prevX = -Infinity;
   for (let i = first; i < total; i++) {
     const x = trailEnd - (end - timeAt(i)) * msScale;
-    if (!Number.isFinite(x) || (count > 0 && x <= prevX)) continue;
-    const delta = priceAt(i) - shownPrice;
+    const price = priceAt(i);
+    if (!Number.isFinite(x) || !Number.isFinite(price) || (count > 0 && x <= prevX)) continue;
+    const delta = price - shownPrice;
     const offset = finiteInvSpacing ? delta * invSpacing : (delta / spacing) * tickPixels;
     const rawY = delta === 0 ? centerY : centerY - offset;
     const y = Number.isFinite(rawY) ? rawY : (delta > 0 ? -1e100 : 1e100);

@@ -19,7 +19,8 @@ function desktopOptions(input = {}, environment = process.env) {
   const metadata = JSON.parse(fs.readFileSync(path.join(projectRoot, 'package.json'), 'utf8'));
   const catalog = JSON.parse(fs.readFileSync(path.join(projectRoot, 'config/assets.json'), 'utf8'));
   const assetInput = options.asset === undefined ? (env.SCREENSAVER_ASSET ?? 'BTC') : options.asset;
-  const symbol = String(assetInput !== null && typeof assetInput === 'object' ? assetInput.symbol : assetInput).toUpperCase();
+  const rawSymbol = assetInput !== null && typeof assetInput === 'object' ? assetInput.symbol : assetInput;
+  const symbol = typeof rawSymbol === 'string' ? rawSymbol.toUpperCase() : '';
   const asset = catalog.find((item) => item.symbol === symbol);
   if (!asset || !/^[a-z][a-z0-9-]*$/.test(asset.slug)) {
     throw new Error(`Unknown screensaver asset ${symbol}. Choose ${catalog.map((item) => item.symbol).join(', ')}.`);
@@ -85,18 +86,20 @@ function artifactNames(options) {
 }
 
 function parseDesktopArgs(args) {
+  if (!Array.isArray(args)) throw new Error('Desktop build arguments must be an array.');
   const result = {};
   const values = new Map([['--asset', 'asset'], ['--arch', 'arch'], ['--platform', 'platform'], ['--channel', 'channel']]);
   const flags = new Map([['--dir', 'dir'], ['--skip-build', 'skipBuild'], ['--dry-run', 'dryRun'], ['--help', 'help']]);
   for (let index = 0; index < args.length; index++) {
     const argument = args[index];
+    if (typeof argument !== 'string') throw new Error(`Unknown desktop build option: ${String(argument)}`);
     if (flags.has(argument)) { result[flags.get(argument)] = true; continue; }
     const separator = argument.indexOf('=');
     const flag = separator === -1 ? argument : argument.slice(0, separator);
     const key = values.get(flag);
     if (!key) throw new Error(`Unknown desktop build option: ${argument}`);
     const value = separator === -1 ? args[++index] : argument.slice(separator + 1);
-    if (!value || value.startsWith('--')) throw new Error(`Missing value for ${flag}`);
+    if (typeof value !== 'string' || !value || value.startsWith('--')) throw new Error(`Missing value for ${flag}`);
     if (Object.hasOwn(result, key)) throw new Error(`Duplicate desktop build option: ${flag}`);
     result[key] = value;
   }

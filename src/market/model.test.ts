@@ -177,6 +177,10 @@ test('non-finite timestamps fail closed and malformed runtime inputs never crash
   }
 
   const base = { ...initialSnapshot(), connection: 'connected' as const, connectedAt: now - 1_000, quote: { price: 67_000, time: now, receivedAt: now } };
+  assert.equal(feedStatus(null as unknown as ReturnType<typeof initialSnapshot>, now, true), 'connecting');
+  assert.equal(feedStatus(null as unknown as ReturnType<typeof initialSnapshot>, now, false), 'offline');
+  assert.equal(feedStatus({ ...base, quote: { ...base.quote, price: Number.NaN } }, now, true), 'stale');
+  assert.equal(feedStatus({ ...base, quote: { ...base.quote, price: 0 } }, now, true), 'stale');
   assert.equal(feedStatus({ ...base, quote: { ...base.quote, receivedAt: Number.NaN } }, now, true), 'stale');
   assert.equal(feedStatus({ ...base, quote: { ...base.quote, time: Number.NaN } }, now, true), 'stale');
   assert.equal(feedStatus({ ...base, connectedAt: Number.NaN }, now, true), 'stale');
@@ -190,6 +194,7 @@ test('non-finite timestamps fail closed and malformed runtime inputs never crash
   const target: ReturnType<typeof toPoint>[] = [];
   assert.equal(appendPoint(target, ancient, Number.NaN).length, 0);
   assert.equal(appendPoint(target, null as unknown as ReturnType<typeof toPoint>, now).length, 0);
+  assert.deepEqual(appendPoint(null as unknown as ReturnType<typeof toPoint>[], toPoint(now, 100, 'live'), now), []);
 
   assert.deepEqual(candlePoints(null as unknown as Parameters<typeof candlePoints>[0], now, 'BTC'), []);
   assert.deepEqual(candlePoints([{ t: now - 120_000, T: now - 60_000, c: '67000', s: 'BTC' }], Number.NaN, 'BTC'), []);

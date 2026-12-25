@@ -29,6 +29,7 @@ function securityInput(run, args) {
 }
 
 export function developerIdentity(output) {
+  if (typeof output !== 'string') throw new Error('The signing certificate must contain exactly one valid Developer ID Application identity.');
   const identities = [...output.matchAll(/\b([A-Fa-f0-9]{40})\s+"(Developer ID Application:[^"]+)"/g)];
   if (identities.length !== 1) throw new Error('The signing certificate must contain exactly one valid Developer ID Application identity.');
   return identities[0][1];

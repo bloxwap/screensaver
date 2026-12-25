@@ -67,6 +67,10 @@ test('smooth paths remain strictly finite on steep, degenerate, and extreme fini
     const svg = smoothPath(points);
     assert.doesNotMatch(svg, /NaN|Infinity/);
   }
+
+  // Non-finite points are filtered out instead of poisoning emitted Canvas/SVG coordinates.
+  assert.equal(smoothPath([[0, 0], [1, Number.NaN], [2, Number.POSITIVE_INFINITY], [3, 4]]), 'M 0,0 L 3,4');
+  assert.equal(smoothPath([[Number.NaN, 0], [1, Number.NEGATIVE_INFINITY]]), '');
 });
 
 test('the chart easing clamps its endpoints and solves interior values', () => {

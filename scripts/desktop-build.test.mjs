@@ -390,5 +390,9 @@ test('desktop-config rejects Object.prototype platform keys and handles null/mal
   }
   assert.throws(() => desktopOptions({ asset: null }, {}), (err) => !(err instanceof TypeError) && /Unknown screensaver asset/.test(err.message));
   assert.throws(() => desktopOptions({ asset: {} }, {}), (err) => !(err instanceof TypeError) && /Unknown screensaver asset/.test(err.message));
+  assert.throws(() => desktopOptions({ asset: { symbol: Object.create(null) } }, {}), (err) => !(err instanceof TypeError) && /Unknown screensaver asset/.test(err.message));
   assert.equal(desktopOptions(null, { SCREENSAVER_PLATFORM: 'linux', SCREENSAVER_ARCH: 'x64' }).asset.symbol, 'BTC');
+  for (const badArgs of [null, undefined, [null], ['--asset', null]]) {
+    assert.throws(() => parseDesktopArgs(badArgs), (err) => !(err instanceof TypeError));
+  }
 });

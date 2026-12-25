@@ -63,10 +63,15 @@ export function signingEnvironment({ channel = 'preview', env = process.env } = 
 }
 
 export function parseSigningArgs(argv, allowed = ['platform', 'channel']) {
+  if (!Array.isArray(argv)) throw new Error('Invalid signing arguments. Supply named --platform, --channel, and, for verification, --directory values.');
   const args = {};
   for (let index = 0; index < argv.length; index++) {
-    const name = argv[index]?.replace(/^--/, '');
-    if (!argv[index]?.startsWith('--') || !allowed.includes(name) || !argv[index + 1] || argv[index + 1].startsWith('--')) throw new Error('Invalid signing arguments. Supply named --platform, --channel, and, for verification, --directory values.');
+    const raw = argv[index];
+    const next = argv[index + 1];
+    const name = typeof raw === 'string' ? raw.replace(/^--/, '') : '';
+    if (typeof raw !== 'string' || !raw.startsWith('--') || !allowed.includes(name) || typeof next !== 'string' || !next || next.startsWith('--')) {
+      throw new Error('Invalid signing arguments. Supply named --platform, --channel, and, for verification, --directory values.');
+    }
     if (Object.hasOwn(args, name)) throw new Error(`Duplicate --${name} argument.`);
     args[name] = argv[++index];
   }

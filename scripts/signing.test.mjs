@@ -459,4 +459,10 @@ test('signing validators block Object.prototype keys, quadratic ReDoS, and null 
   for (const raw of ['null', '[]', '123', '"Accepted"']) {
     assert.throws(() => assertAcceptedNotarization(raw), (err) => !(err instanceof TypeError) && /not accepted/.test(err.message));
   }
+  for (const bad of [null, undefined, 123, {}]) {
+    assert.throws(() => developerIdentity(bad), (err) => !(err instanceof TypeError) && /Developer ID Application/.test(err.message));
+  }
+  for (const badArgs of [null, undefined, [null], ['--platform', null]]) {
+    assert.throws(() => parseSigningArgs(badArgs), (err) => !(err instanceof TypeError) && /Invalid signing arguments/.test(err.message));
+  }
 });
