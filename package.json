@@ -9,8 +9,8 @@
   "repository": "https://github.com/bloxwap/screensaver",
   "scripts": {
     "dev": "vite --host 127.0.0.1 --open",
-    "build": "node scripts/third-party-notices.mjs && node --input-type=module -e \"import{spawn}from'node:child_process';const r=(c,a)=>new Promise((o,x)=>spawn(c,a,{stdio:'inherit'}).on('error',x).on('exit',(e,s)=>e===0?o():x(new Error(c+' '+(e??s)))));await Promise.all([r(process.execPath,['scripts/tsc-or-tsrs.mjs','--noEmit']),r(process.execPath,['node_modules/vite/bin/vite.js','build'])])\"",
-    "typecheck": "node scripts/tsc-or-tsrs.mjs --noEmit",
+    "build": "node scripts/third-party-notices.mjs && node --input-type=module -e \"import{spawn}from'node:child_process';const r=(c,a)=>new Promise((o,x)=>spawn(c,a,{stdio:'inherit'}).on('error',x).on('exit',(e,s)=>e===0?o():x(new Error(c+' '+(e??s)))));await Promise.all([r(process.execPath,['node_modules/tsrs/bin/tsrs','--noEmit']),r(process.execPath,['node_modules/vite/bin/vite.js','build'])])\"",
+    "typecheck": "tsrs --noEmit",
     "check": "bun run build && bun run --parallel typecheck test",
     "preview": "vite preview --host 127.0.0.1",
     "test": "TSX_TSCONFIG_PATH=apps/docs/tsconfig.json tsx --test src/market/*.test.ts src/components/*.test.ts src/bloxwap/*.test.ts desktop/*.test.cjs scripts/*.test.mjs",

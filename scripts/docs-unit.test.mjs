@@ -1,11 +1,18 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
+import { mkdtemp, mkdir, readFile, rm, writeFile } from 'node:fs/promises';
+import net from 'node:net';
+import os from 'node:os';
+import path from 'node:path';
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { Downloads } from '../apps/docs/components/downloads';
 import assets from '../config/assets.json' with { type: 'json' };
 import { downloadKind, isNativeMacDownload, macInstallationSummary, macPackageDescription, macPackageLabel } from '../apps/docs/lib/releases';
 import { asset, canonical, layoutOptions, repository } from '../apps/docs/lib/site';
+import { validateBasePath } from './build-site.mjs';
+import { createSiteServer } from './serve-site.mjs';
 
 const screenAsset = { symbol: 'BTC', name: 'Bitcoin', slug: 'bitcoin', tradeUrl: 'https://bloxwap.app/trade/BTC', icon: 'btc.svg' };
 const sha256 = 'a'.repeat(64);
@@ -179,4 +186,84 @@ test('downloads distinguishes legacy Mac apps, native .saver bundles, and mixed 
   for (const symbol of ['BTC', 'SOL']) {
     assert.ok(assetRow(mixedHtml, symbol).includes(`/preview/?asset=${symbol}"`), `${symbol} preview link is rendered`);
   }
+});
+
+test('build-site and serve-site reject protocol-relative base paths and redirects', async (t) => {
+  for (const valid of ['', '/screensaver', '/docs/v1.0_beta-2']) {
+    assert.equal(validateBasePath(valid), valid);
+  }
+  for (const invalid of ['/', '//evil.com', '/screensaver/', '/a//b', '/a/../b', 'screensaver', '/foo bar', '/foo\r\nbar', null]) {
+    assert.throws(() => validateBasePath(invalid), /NEXT_PUBLIC_BASE_PATH/);
+  }
+  assert.throws(() => createSiteServer({ root: os.tmpdir(), basePath: '//evil.com' }), /NEXT_PUBLIC_BASE_PATH/);
+
+  const siteRoot = await mkdtemp(path.join(os.tmpdir(), 'screensaver-serve-test-'));
+  await mkdir(path.join(siteRoot, 'docs'), { recursive: true });
+  await writeFile(path.join(siteRoot, 'index.html'), '<h1>Home</h1>');
+  await writeFile(path.join(siteRoot, 'docs/index.html'), '<h1>Docs</h1>');
+  const server = createSiteServer({ root: siteRoot, basePath: '' });
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  const { port } = server.address();
+  t.after(async () => {
+    await new Promise((resolve) => server.close(resolve));
+    await rm(siteRoot, { recursive: true, force: true });
+  });
+
+  const rawRequest = (target) => new Promise((resolve, reject) => {
+    const socket = net.createConnection({ host: '127.0.0.1', port });
+    const chunks = [];
+    socket.on('error', reject);
+    socket.on('connect', () => socket.write(`GET ${target} HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: close\r\n\r\n`));
+    socket.on('data', (chunk) => chunks.push(chunk));
+    socket.on('end', () => {
+      const text = Buffer.concat(chunks).toString('utf8');
+      const [head] = text.split('\r\n\r\n');
+      const [statusLine, ...headerLines] = head.split('\r\n');
+      const headers = Object.fromEntries(headerLines.map((line) => {
+        const idx = line.indexOf(':');
+        return [line.slice(0, idx).toLowerCase(), line.slice(idx + 1).trim()];
+      }));
+      resolve({ statusLine, headers });
+    });
+  });
+
+  const redirect = await rawRequest('/docs');
+  assert.match(redirect.statusLine, /308/);
+  assert.equal(redirect.headers.location, '/docs/');
+
+  const ok = await rawRequest('/docs/');
+  assert.match(ok.statusLine, /200/);
+
+  for (const target of ['//docs', 'http://localhost//docs', '/%2fdocs', '/\\docs']) {
+    const res = await rawRequest(target);
+    assert.match(res.statusLine, /400/, `expected 400 for ${target}, got ${res.statusLine}`);
+    assert.equal(res.headers.location, undefined);
+  }
+});
+
+test('apps/docs hig-subset.css defines every HIG component class used by the docs site', async () => {
+  const subset = await readFile(new URL('../apps/docs/app/hig-subset.css', import.meta.url), 'utf8');
+  for (const cls of ['.hig-button', '.hig-link', '.hig-surface', '.hig-alert', '.hig-empty-state', '.hig-empty-state-icon', '.hig-sr-only']) {
+    assert.ok(subset.includes(cls), `apps/docs/app/hig-subset.css is missing ${cls}`);
+  }
+});
+
+test('src/bloxwap/provenance.json SHA-256 hashes match every checked-in design asset', async () => {
+  const provenance = JSON.parse(await readFile(new URL('../src/bloxwap/provenance.json', import.meta.url), 'utf8'));
+  assert.ok(Array.isArray(provenance.files) && provenance.files.length > 0);
+  for (const entry of provenance.files) {
+    const content = await readFile(new URL(`../${entry.destination}`, import.meta.url));
+    const actual = createHash('sha256').update(content).digest('hex');
+    assert.equal(actual, entry.sha256, `provenance SHA-256 mismatch for ${entry.destination}`);
+  }
+});
+
+test('apps/docs release helpers tolerate null and malformed inputs without throwing TypeError', () => {
+  assert.equal(downloadKind(null), 'application');
+  assert.equal(downloadKind(undefined), 'application');
+  assert.equal(isNativeMacDownload(null), false);
+  assert.equal(isNativeMacDownload(undefined), false);
+  assert.equal(macInstallationSummary(null), null);
+  assert.equal(macInstallationSummary(undefined), null);
+  assert.equal(macInstallationSummary([null, { platform: 'macos', kind: 'screensaver' }]), 'Mac downloads install a native .saver in your system screen saver settings.');
 });

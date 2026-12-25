@@ -9,7 +9,6 @@ import type { MarketSnapshot } from './model';
 
 type Candles = Awaited<ReturnType<InfoClient['candleSnapshot']>>;
 type BookListener = Parameters<SubscriptionClient['l2Book']>[1];
-type ContextListener = Parameters<SubscriptionClient['activeAssetCtx']>[1];
 
 function browserGlobals() {
   const descriptors = new Map(['window', 'document', 'navigator'].map((name) => [name, Object.getOwnPropertyDescriptor(globalThis, name)]));
@@ -28,7 +27,6 @@ function fixture() {
   const events = new EventTarget();
   let closes = 0;
   let bookListener: BookListener;
-  let contextListener: ContextListener;
   let resolveHistory: (candles: Candles) => void;
   let signal: AbortSignal | undefined;
   const requested: string[] = [];
@@ -46,11 +44,6 @@ function fixture() {
         bookListener = listener;
         return {} as Awaited<ReturnType<SubscriptionClient['l2Book']>>;
       },
-      activeAssetCtx: async (parameters, listener) => {
-        requested.push(`context:${parameters.coin}`);
-        contextListener = listener;
-        return {} as Awaited<ReturnType<SubscriptionClient['activeAssetCtx']>>;
-      },
     }),
   };
   return {
@@ -61,14 +54,11 @@ function fixture() {
     book(coin: string, price: number, time = Date.now()) {
       bookListener({ coin, time, levels: [[{ px: String(price - 0.01), sz: '1', n: 1 }], [{ px: String(price + 0.01), sz: '1', n: 1 }]] });
     },
-    context(coin: string) {
-      contextListener({ coin, ctx: { prevDayPx: '100', dayNtlVlm: '10000', markPx: '101' } } as Parameters<ContextListener>[0]);
-    },
     history(candles: Candles) { resolveHistory(candles); },
   };
 }
 
-test('every edition subscribes to its selected market and ignores mismatched book/context events', async (t) => {
+test('every edition subscribes to its selected market and ignores mismatched book events', async (t) => {
   const restore = browserGlobals();
   const stops: (() => void)[] = [];
   t.after(() => { stops.forEach((stop) => stop()); restore(); });
@@ -78,15 +68,12 @@ test('every edition subscribes to its selected market and ignores mismatched boo
     const stop = startMarketFeed((snapshot) => snapshots.push(snapshot), asset, fake.services);
     stops.push(stop);
     fake.connected();
-    assert.deepEqual(fake.requested, [`book:${asset.symbol}`, `context:${asset.symbol}`, `history:${asset.symbol}`]);
+    assert.deepEqual(fake.requested, [`book:${asset.symbol}`, `history:${asset.symbol}`]);
     fake.book(asset.symbol, 123.45);
     assert.equal(snapshots.at(-1)?.quote?.price, 123.45);
     const count = snapshots.length;
     fake.book(asset.symbol === 'BTC' ? 'SOL' : 'BTC', 67000);
-    fake.context(asset.symbol === 'BTC' ? 'SOL' : 'BTC');
     assert.equal(snapshots.length, count);
-    fake.context(asset.symbol);
-    assert.equal(snapshots.at(-1)?.previousDay, 100);
     stop();
     assert.ok(fake.signal?.aborted);
   }
@@ -113,7 +100,6 @@ test('disposing one edition aborts history and prevents late data from contamina
   assert.equal(nextSnapshots.at(-1)?.quote, null);
   assert.deepEqual(nextSnapshots.at(-1)?.points, []);
   old.book('BTC', 68000, Date.now() + 1);
-  old.context('BTC');
   const now = Date.now();
   old.history([{ t: now - 120000, T: now - 60001, s: 'BTC', i: '1m', o: '67000', h: '67001', l: '66999', c: '67000', v: '1', n: 1 }]);
   await Promise.resolve();
@@ -127,7 +113,6 @@ test('disposing one edition aborts history and prevents late data from contamina
   const nextCount = nextSnapshots.length;
   window.dispatchEvent(new Event('online'));
   document.dispatchEvent(new Event('visibilitychange'));
-  next.context('HYPE');
   assert.equal(nextSnapshots.length, nextCount);
 });
 
@@ -141,9 +126,7 @@ test('feed handles history success/failure, disconnect retries, subscription rej
     events: EventTarget;
     closes: number;
     rejectBook?: (error: Error) => void;
-    rejectContext?: (error: Error) => void;
     bookListener?: BookListener;
-    contextListener?: ContextListener;
   };
   const transports: TransportEntry[] = [];
   let historyCalls: { resolve: (candles: Candles) => void; reject: (error: Error) => void }[] = [];
@@ -165,10 +148,6 @@ test('feed handles history success/failure, disconnect retries, subscription rej
         l2Book: (_params, listener) => {
           entry.bookListener = listener;
           return new Promise((_resolve, reject) => { entry.rejectBook = reject; });
-        },
-        activeAssetCtx: (_params, listener) => {
-          entry.contextListener = listener;
-          return new Promise((_resolve, reject) => { entry.rejectContext = reject; });
         },
       };
     },
@@ -207,7 +186,6 @@ test('feed handles history success/failure, disconnect retries, subscription rej
   transports[0].events.dispatchEvent(new CustomEvent('connectionstatechange', { detail: 'connected' }));
   transports[0].bookListener!({ coin: 'BTC', time: Date.now() + 1_000, levels: [[{ px: '100' }], [{ px: '102' }]] } as Parameters<BookListener>[0]);
   transports[0].rejectBook!(new Error('stale book'));
-  transports[0].rejectContext!(new Error('stale ctx'));
   await Promise.resolve();
   assert.equal(snapshots.length, beforeStale);
 
@@ -217,12 +195,6 @@ test('feed handles history success/failure, disconnect retries, subscription rej
   assert.equal(snapshots.at(-1)?.connection, 'reconnecting');
   t.mock.timers.tick(5_000);
   assert.equal(transports.length, 3);
-
-  // Active activeAssetCtx rejection schedules a 5s retry.
-  transports[2].rejectContext!(new Error('ctx failed'));
-  await Promise.resolve();
-  t.mock.timers.tick(5_000);
-  assert.equal(transports.length, 4);
 
   // Hidden document suppresses emit and recover; offline suppresses recover.
   const beforeHidden = snapshots.length;
@@ -276,7 +248,6 @@ test('re-entrant stop during watchdog publish aborts subsequent reconnect and hi
     },
     createSubscriptions: () => ({
       l2Book: () => new Promise(() => {}),
-      activeAssetCtx: () => new Promise(() => {}),
     }),
   };
 
@@ -303,12 +274,18 @@ test('re-entrant stop during watchdog publish aborts subsequent reconnect and hi
 test('default Hyperliquid transports and standalone method wrappers initialize without network access', async (t) => {
   const restore = browserGlobals();
   const prevFetch = globalThis.fetch;
-  const prevWebSocket = globalThis.WebSocket;
+  const prevWebSocket = Object.getOwnPropertyDescriptor(globalThis, 'WebSocket');
   let fetchCalled = 0;
   let wsConstructed = 0;
   let wsClosed = 0;
+  let resolveFetch!: () => void;
+  const fetchStarted = new Promise<void>((resolve) => { resolveFetch = resolve; });
+  let resolveHistory!: () => void;
+  const historyEmitted = new Promise<void>((resolve) => { resolveHistory = resolve; });
+  let stop = () => {};
   globalThis.fetch = (async () => {
     fetchCalled++;
+    resolveFetch();
     return new Response('[]', { status: 200, headers: { 'content-type': 'application/json' } });
   }) as typeof fetch;
   class FakeWebSocket extends EventTarget {
@@ -332,17 +309,72 @@ test('default Hyperliquid transports and standalone method wrappers initialize w
   }
   Object.defineProperty(globalThis, 'WebSocket', { configurable: true, writable: true, value: FakeWebSocket });
   t.after(() => {
+    stop();
     globalThis.fetch = prevFetch;
-    Object.defineProperty(globalThis, 'WebSocket', { configurable: true, writable: true, value: prevWebSocket });
+    if (prevWebSocket) Object.defineProperty(globalThis, 'WebSocket', prevWebSocket);
+    else Reflect.deleteProperty(globalThis, 'WebSocket');
     restore();
   });
 
   const snapshots: MarketSnapshot[] = [];
-  const stop = startMarketFeed((snapshot) => snapshots.push(snapshot));
-  await new Promise((resolve) => setTimeout(resolve, 10));
+  stop = startMarketFeed((snapshot) => {
+    snapshots.push(snapshot);
+    if (snapshots.length >= 2) resolveHistory();
+  });
+  await fetchStarted;
+  await historyEmitted;
   stop();
   assert.equal(wsConstructed, 1);
   assert.ok(wsClosed >= 1);
   assert.equal(fetchCalled, 1);
-  assert.ok(snapshots.length >= 1);
+  assert.ok(snapshots.length >= 2);
+});
+
+test('repeated disconnects do not leak retry timers and malformed payloads or nullish assets do not crash', (t) => {
+  const restore = browserGlobals();
+  const origSetTimeout = globalThis.setTimeout;
+  const origClearTimeout = globalThis.clearTimeout;
+  const pending = new Map<number, () => void>();
+  let nextId = 1;
+  (globalThis as unknown as { setTimeout: (cb: () => void) => number }).setTimeout = (cb: () => void) => {
+    const id = nextId++;
+    pending.set(id, cb);
+    return id;
+  };
+  (globalThis as unknown as { clearTimeout: (id: number) => void }).clearTimeout = (id: number) => {
+    pending.delete(id);
+  };
+  let stop = () => {};
+  t.after(() => {
+    stop();
+    globalThis.setTimeout = origSetTimeout;
+    globalThis.clearTimeout = origClearTimeout;
+    restore();
+  });
+
+  const events = new EventTarget();
+  let bookListener: BookListener | undefined;
+  stop = startMarketFeed(() => {}, null as unknown as Parameters<typeof startMarketFeed>[1], {
+    info: { candleSnapshot: () => new Promise(() => {}) },
+    createTransport: () => ({ events, close: () => {} } as unknown as WebSocketTransport),
+    createSubscriptions: () => ({
+      l2Book: (_params, listener) => { bookListener = listener; return new Promise(() => {}); },
+    }),
+  });
+
+  assert.doesNotThrow(() => bookListener!(null as unknown as Parameters<BookListener>[0]));
+
+  events.dispatchEvent(new CustomEvent('connectionstatechange', { detail: 'disconnected' }));
+  events.dispatchEvent(new CustomEvent('connectionstatechange', { detail: 'disconnected' }));
+  events.dispatchEvent(new CustomEvent('connectionstatechange', { detail: 'disconnected' }));
+  assert.equal(pending.size, 1);
+
+  // Reconnecting cancels the pending disconnect retry timer.
+  events.dispatchEvent(new CustomEvent('connectionstatechange', { detail: 'connected' }));
+  assert.equal(pending.size, 0);
+
+  events.dispatchEvent(new CustomEvent('connectionstatechange', { detail: 'disconnected' }));
+  assert.equal(pending.size, 1);
+  stop();
+  assert.equal(pending.size, 0);
 });

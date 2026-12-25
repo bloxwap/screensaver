@@ -3,7 +3,17 @@
 @import 'fumadocs-ui/css/preset.css';
 @import '@bloxwap/hig/tokens/css';
 @import '@bloxwap/hig/react/css/base';
-@import '@bloxwap/hig/react/css';
+@import './hig-subset.css';
+
+/* Companion symbol subset (↓, ↗) from @bloxwap/font@0.4.0; Latin subsets are preloaded via next/font/local. */
+@font-face {
+  font-family: 'Bloxwap Sans Other';
+  src: url('@bloxwap/font/fonts/BloxwapSans/BloxwapSans-Variable.other.woff2') format('woff2');
+  font-weight: 100 900;
+  font-style: normal;
+  font-display: swap;
+  unicode-range: U+374, U+37E, U+385, U+387, U+2103-2109, U+2117-2120, U+212E-2139, U+2150-215F, U+2189, U+2190-21E7, U+2200-22C5, U+2302-23FD, U+2460-24EA, U+2500-25E6, U+2605-26A1, U+2713-2794, U+27E8-27E9, U+27F5-27F7, U+A789;
+}
 
 /* Fumadocs uses the same HIG token roles as Bloxwap's other project sites. */
 :root,

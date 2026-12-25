@@ -5,7 +5,7 @@ import { useEffect, useState } from 'react';
 import { asset as assetUrl, repository } from '../lib/site';
 import { macInstallationSummary, macPackageDescription, macPackageLabel, type ReleaseDownloadKind } from '../lib/releases';
 
-export type ScreenAsset = {
+type ScreenAsset = {
   symbol: string;
   name: string;
   slug: string;
@@ -13,7 +13,7 @@ export type ScreenAsset = {
   icon: string;
 };
 
-export type ReleaseDownload = {
+type ReleaseDownload = {
   asset: string;
   platform: 'macos' | 'windows' | 'linux';
   arch: 'arm64' | 'x64';

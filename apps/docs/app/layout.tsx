@@ -1,10 +1,25 @@
 import type { Metadata, Viewport } from 'next';
 import type { ReactNode } from 'react';
-import { BloxwapSans } from '@bloxwap/font/sans';
-import { BloxwapMono } from '@bloxwap/font/mono';
+import localFont from 'next/font/local';
 import { Provider } from '@/components/provider';
 import { asset, canonical } from '@/lib/site';
 import './global.css';
+
+const BloxwapSans = localFont({
+  src: [{ path: '../../../public/brand/BloxwapSans-Variable.latin.woff2', weight: '100 900' }],
+  variable: '--font-bloxwap-sans',
+  display: 'swap',
+  adjustFontFallback: false,
+  fallback: ['Bloxwap Sans Other', 'ui-rounded', 'system-ui', 'sans-serif'],
+});
+
+const BloxwapMono = localFont({
+  src: [{ path: '../../../public/brand/BloxwapMono-Variable.latin.woff2', weight: '100 900' }],
+  variable: '--font-bloxwap-mono',
+  display: 'swap',
+  adjustFontFallback: false,
+  fallback: ['ui-monospace', 'monospace'],
+});
 
 const defaultTitle = 'Bloxwap Screensaver — Live market screensavers';
 const description = 'Live Bitcoin, Solana, Ethereum, and Hyperliquid screensavers for Mac, Windows, and Linux. Pick an asset, download your edition, or preview it in your browser.';
@@ -22,7 +37,7 @@ export const metadata: Metadata = {
   title: { default: defaultTitle, template: '%s · Bloxwap Screensaver' },
   description,
   alternates: { canonical: canonical('/') },
-  icons: { icon: [{ url: asset('/icon.svg'), type: 'image/svg+xml' }] },
+  icons: { icon: [{ url: asset('/logos/bloxwap-icon-green.svg'), type: 'image/svg+xml' }] },
   openGraph: {
     title: defaultTitle,
     description,

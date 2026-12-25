@@ -78,7 +78,12 @@ test('Swift compile plan produces a Mach-O bundle for the exact public architect
     assert.equal(following('-target'), `${target}-apple-macosx13.0`);
     assert.equal(following('-module-name'), 'BloxwapSOLScreensaver');
     assert.equal(following('-sdk'), '/SDK/MacOSX.sdk');
+    assert.equal(following('-module-cache-path'), plan.moduleCacheDirectory);
+    assert.equal(plan.moduleCacheDirectory, macOSBuildPlan({ asset: 'BTC', arch }).moduleCacheDirectory);
+    assert.notEqual(plan.workDirectory, macOSBuildPlan({ asset: 'BTC', arch }).workDirectory);
     assert.equal(following('-Xlinker'), '-bundle');
+    assert.ok(args.includes('-dead_strip'));
+    assert.ok(args.includes('-x'));
     assert.equal(following('-o'), plan.binary);
     for (const framework of ['ScreenSaver', 'AppKit', 'WebKit']) assert.ok(args.includes(framework));
     assert.ok(!args.some((argument) => argument.includes('Electron')));
@@ -123,7 +128,13 @@ test('execute, verifyMacOSBundle, buildMacOS, and CLI guard enforce native bundl
   await writeFile(path.join(projectRoot, 'dist/index.html'), '<script src="./assets/index.js"></script>');
   await writeFile(path.join(projectRoot, 'dist/assets/index.js'), '/* js */');
   await writeFile(path.join(projectRoot, 'dist/third-party-notices.txt'), 'notices');
-  for (const file of ['BTC.svg', 'BloxwapSans-Variable.woff2', 'BloxwapMono-Variable.woff2']) {
+  for (const file of ['sw.js', 'workbox-1234.js', 'manifest.webmanifest', 'manifest-btc.webmanifest', 'icon-512.png', 'icon-192.png', 'apple-touch-icon.png', 'icon.svg', 'trayTemplate.png']) {
+    await writeFile(path.join(projectRoot, 'dist', file), 'web-only');
+  }
+  for (const file of ['InstallDialog-1234.js', 'workbox-window.prod.es5-1234.js', 'virtual_pwa-register-1234.js']) {
+    await writeFile(path.join(projectRoot, 'dist/assets', file), 'web-only');
+  }
+  for (const file of ['BTC.svg', 'SOL.svg', 'BloxwapSans-Variable.latin.woff2', 'BloxwapSans-Variable.other.woff2', 'BloxwapMono-Variable.latin.woff2', 'SpaceGrotesk-Bold.woff2', 'Bloxwap-OFL.txt']) {
     await writeFile(path.join(projectRoot, 'dist/brand', file), 'asset');
   }
 
@@ -166,6 +177,15 @@ test('execute, verifyMacOSBundle, buildMacOS, and CLI guard enforce native bundl
   assert.equal(built.files.length, 2);
   assert.equal(diskVerified, true);
   assert.ok(commands.includes('ditto') && commands.includes('unzip') && commands.includes('hdiutil'));
+  // Unreachable PWA, desktop-only, InstallDialog, and other-edition files are excluded from native bundles.
+  for (const omitted of [
+    'dist/sw.js', 'dist/workbox-1234.js', 'dist/manifest.webmanifest', 'dist/manifest-btc.webmanifest',
+    'dist/icon-512.png', 'dist/icon-192.png', 'dist/apple-touch-icon.png', 'dist/icon.svg', 'dist/trayTemplate.png',
+    'dist/assets/InstallDialog-1234.js', 'dist/assets/workbox-window.prod.es5-1234.js', 'dist/assets/virtual_pwa-register-1234.js',
+    'dist/brand/SOL.svg', 'dist/brand/SpaceGrotesk-Bold.woff2', 'dist/brand/Bloxwap-OFL.txt',
+  ]) {
+    await assert.rejects(readFile(path.join(plan.resources, omitted)), { code: 'ENOENT' }, `Native bundle must exclude ${omitted}`);
+  }
 
   // Unpacked build (dir: true) skips packageArtifacts and handles omitted files.
   const unpacked = await buildMacOS(
@@ -223,4 +243,8 @@ test('execute, verifyMacOSBundle, buildMacOS, and CLI guard enforce native bundl
   t.mock.restoreAll();
   assert.match(logged.join('\n'), /"kind": "screensaver"/);
   await assert.rejects(macosMain(['--platform', 'windows']), /only builds native Mac screen savers/);
+  assert.equal(macOSBuildPlan(null).asset.symbol, 'BTC');
+  for (const bad of [null, undefined, 123]) {
+    assert.throws(() => metadataPlist(bad), (err) => !(err instanceof TypeError) && /Invalid bundle metadata/.test(err.message));
+  }
 });

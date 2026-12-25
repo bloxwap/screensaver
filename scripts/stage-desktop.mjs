@@ -3,18 +3,42 @@ import path from 'node:path';
 import { runMain } from './lib/cli.mjs';
 import { desktopOptions, parseDesktopArgs } from './lib/desktop-config.cjs';
 
+const DESKTOP_EXCLUDED_FILES = new Set([
+  'sw.js',
+  'icon-192.png',
+  'icon-512.png',
+  'apple-touch-icon.png',
+  'icon.svg',
+]);
+
+function includeDesktopRendererFile(root, file, symbol) {
+  const rel = path.relative(root, file).split(path.sep).join('/');
+  if (!rel) return true;
+  if (DESKTOP_EXCLUDED_FILES.has(rel)) return false;
+  if (/^workbox-.*\.js$/.test(rel)) return false;
+  if (/^manifest(?:-[a-z0-9]+)?\.webmanifest$/.test(rel)) return false;
+  if (/^assets\/(?:workbox-window\.|virtual_pwa-register-)/.test(rel)) return false;
+  if (/^brand\/.*-OFL\.txt$/.test(rel)) return false;
+  const coinSvg = /^brand\/([A-Z0-9]+)\.svg$/.exec(rel);
+  if (coinSvg && coinSvg[1] !== symbol) return false;
+  return true;
+}
+
 /** Each edition/OS/architecture owns its staging directory, so matrix jobs cannot mix assets. */
 export async function stageDesktop(input = {}) {
   const options = desktopOptions(input);
   if (options.platform === 'macos') throw new Error('Mac distribution uses a native .saver bundle; use desktop-build.mjs instead of Electron staging.');
   const source = path.join(options.projectRoot, 'dist');
   if (!(await stat(path.join(source, 'index.html')).catch(() => null))?.isFile()) {
-    throw new Error('Missing dist/index.html. Run npm run build before staging the desktop app.');
+    throw new Error('Missing dist/index.html. Run bun run build before staging the desktop app.');
   }
   const destination = options.stageDirectory;
   await rm(destination, { recursive: true, force: true });
   await mkdir(destination, { recursive: true });
-  await cp(source, path.join(destination, 'dist'), { recursive: true });
+  await cp(source, path.join(destination, 'dist'), {
+    recursive: true,
+    filter: (file) => includeDesktopRendererFile(source, file, options.asset.symbol),
+  });
   await cp(path.join(options.projectRoot, 'desktop'), path.join(destination, 'desktop'), {
     recursive: true,
     filter: (file) => !file.endsWith('.test.cjs') && !file.endsWith('edition.json'),

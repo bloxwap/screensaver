@@ -1,28 +1,24 @@
 import type { Candle } from '@bloxwap/chart';
 import { DEFAULT_ASSET, type AssetSymbol } from '../assets';
 
-/** Compatibility for callers that have not yet selected an edition. */
-export const ASSET = { ...DEFAULT_ASSET, url: DEFAULT_ASSET.tradeUrl } as const;
 export const HISTORY_MS = 60 * 60_000;
 export const STALE_MS = 15_000;
 export const MAX_POINTS = 3_700;
 
 export type Quote = { price: number; time: number; receivedAt: number };
 export type PricePoint = Candle & { source: 'history' | 'live' };
-export type Connection = 'connecting' | 'connected' | 'reconnecting' | 'disconnected';
-export type FeedStatus = 'connecting' | 'live' | 'stale' | 'offline' | 'reconnecting';
+type Connection = 'connecting' | 'connected' | 'reconnecting' | 'disconnected';
+type FeedStatus = 'connecting' | 'live' | 'stale' | 'offline' | 'reconnecting';
 export type MarketSnapshot = {
   quote: Quote | null;
   points: PricePoint[];
-  previousDay: number | null;
-  dayVolume: number | null;
   connection: Connection;
   connectedAt: number;
   historyError: boolean;
 };
 
 export const initialSnapshot = (): MarketSnapshot => ({
-  quote: null, points: [], previousDay: null, dayVolume: null,
+  quote: null, points: [],
   connection: 'connecting', connectedAt: 0, historyError: false,
 });
 
@@ -37,6 +33,7 @@ export function positive(value: unknown): number | null {
 export function bookQuote(book: {
   coin: string; time: number; levels: [{ px: string }[], { px: string }[]];
 }, now: number, previous: Quote | null, symbol: AssetSymbol = DEFAULT_ASSET.symbol): Quote | null {
+  if (!Number.isFinite(now)) return null;
   if (!Array.isArray(book?.levels) || !Array.isArray(book.levels[0]) || !Array.isArray(book.levels[1])) return null;
   const bid = positive(book.levels[0][0]?.px);
   const ask = positive(book.levels[1][0]?.px);
@@ -54,13 +51,15 @@ export function toPoint(time: number, price: number, source: PricePoint['source'
 
 /** One point per second; bounded storage even when the display runs for weeks. */
 export function mergePoints(history: PricePoint[], live: PricePoint[], now: number): PricePoint[] {
+  if (!Number.isFinite(now)) return [];
   const minTime = (now - HISTORY_MS) / 1_000;
   const maxTime = now / 1_000 + 5;
   const points = new Map<number, PricePoint>();
   const ingest = (list: PricePoint[]) => {
+    if (!Array.isArray(list)) return;
     for (let i = 0; i < list.length; i++) {
       const point = list[i];
-      if (!Number.isFinite(point.time) || point.time < minTime || point.time > maxTime || positive(point.close) === null) continue;
+      if (!point || typeof point !== 'object' || !Number.isFinite(point.time) || point.time < minTime || point.time > maxTime || positive(point.close) === null) continue;
       const existing = points.get(point.time);
       if (existing?.source === 'live' && point.source === 'history') continue;
       points.set(point.time, point);
@@ -82,6 +81,8 @@ export function mergePoints(history: PricePoint[], live: PricePoint[], now: numb
 
 /** O(1) amortized tail update/append on an already-sorted series, with binary-insert fallback. */
 export function appendPoint(points: PricePoint[], point: PricePoint, now: number): PricePoint[] {
+  if (!Array.isArray(points)) return [];
+  if (!Number.isFinite(now) || !point || typeof point !== 'object') return points;
   const minTime = (now - HISTORY_MS) / 1_000;
   const maxTime = now / 1_000 + 5;
   if (!Number.isFinite(point.time) || point.time < minTime || point.time > maxTime || positive(point.close) === null) {
@@ -117,7 +118,9 @@ export function appendPoint(points: PricePoint[], point: PricePoint, now: number
 }
 
 export function candlePoints(candles: { t: number; T: number; c: string; s: string }[], now: number, symbol: AssetSymbol = DEFAULT_ASSET.symbol): PricePoint[] {
+  if (!Array.isArray(candles) || !Number.isFinite(now)) return [];
   return candles.flatMap((candle) => {
+    if (!candle || typeof candle !== 'object') return [];
     const close = positive(candle.c);
     // Only closed candles have a known closing time. Never date an unfinished candle into the future.
     if (candle.s !== symbol || close === null || !Number.isFinite(candle.t) || !Number.isFinite(candle.T) || candle.T > now || candle.T < candle.t) return [];
@@ -127,10 +130,21 @@ export function candlePoints(candles: { t: number; T: number; c: string; s: stri
 
 export function feedStatus(snapshot: MarketSnapshot, now: number, online: boolean): FeedStatus {
   if (!online) return 'offline';
+  if (!snapshot || typeof snapshot !== 'object') return 'connecting';
   if (snapshot.connection === 'disconnected' || snapshot.connection === 'reconnecting') return 'reconnecting';
   if (snapshot.connection === 'connecting') return 'connecting';
   const quote = snapshot.quote;
   if (!quote) return 'connecting';
-  if (quote.receivedAt < snapshot.connectedAt || now - quote.time > STALE_MS || now - quote.receivedAt > STALE_MS) return 'stale';
+  if (
+    !Number.isFinite(now)
+    || !Number.isFinite(quote.price)
+    || quote.price <= 0
+    || !Number.isFinite(quote.time)
+    || !Number.isFinite(quote.receivedAt)
+    || !Number.isFinite(snapshot.connectedAt)
+    || quote.receivedAt < snapshot.connectedAt
+    || now - quote.time > STALE_MS
+    || now - quote.receivedAt > STALE_MS
+  ) return 'stale';
   return 'live';
 }

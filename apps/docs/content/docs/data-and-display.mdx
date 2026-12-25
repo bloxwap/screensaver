@@ -7,7 +7,7 @@ Every edition shares one renderer and selects its public Hyperliquid market: BTC
 
 ## Quotes and history
 
-`@bloxwap/hyperliquid` opens one mainnet WebSocket per display. A fast `l2Book` subscription supplies the unrounded `(best bid + best ask) / 2`, matching Bloxwap's midpoint convention. `activeAssetCtx` supplies the previous-day price and 24-hour USD volume.
+`@bloxwap/hyperliquid` opens one mainnet WebSocket per display. A fast `l2Book` subscription supplies the unrounded `(best bid + best ask) / 2`, matching Bloxwap's midpoint convention.
 
 HTTP `candleSnapshot` seeds one hour of actual closed one-minute trade candles. Stored history then records observed live midpoints. These are related price series, but measure different things. Live book updates supply the quoted price and freshness indicator.
 

@@ -3,11 +3,11 @@ title: Development
 description: Run the renderer, website, and desktop editions from one checkout.
 ---
 
-Use Node.js 24 or newer and npm. The root lockfile installs the renderer and private documentation workspace.
+Use Bun and Node.js 24 or newer. The root `bun.lock` installs the renderer and private documentation workspace.
 
 ```sh
 bun install --frozen-lockfile
-npm run dev
+bun run dev
 ```
 
 The renderer opens at `http://127.0.0.1:5173`. Add `?asset=BTC`, `?asset=SOL`, `?asset=ETH`, or `?asset=HYPE` to choose a market. Missing or unsupported symbols use the Bitcoin default.
@@ -15,15 +15,15 @@ The renderer opens at `http://127.0.0.1:5173`. Add `?asset=BTC`, `?asset=SOL`, `
 ## Website and documentation
 
 ```sh
-npm run docs:dev
+bun run docs:dev
 ```
 
 Open `http://127.0.0.1:3907/screensaver/`. This builds and serves the complete static website, including live previews; rerun the build to incorporate source changes. Individual steps are:
 
 ```sh
-npm run docs:check
-npm run docs:build
-npm run docs:preview
+bun run docs:check
+bun run docs:build
+bun run docs:preview
 ```
 
 The build combines the Next.js/Fumadocs export with the Vite renderer at `/screensaver/preview/`, using the same base path as GitHub Pages.
@@ -32,31 +32,33 @@ The homepage reads `config/assets.json` and `config/releases.json` at build time
 
 ## Checks
 
+Run checks from the repository root (always use `bun run test` rather than bare `bun test`):
+
 ```sh
-npm run build
-npm test
-npx playwright install chromium webkit
-npm run test:browser
-npm run docs:build
-npm run test:site
+bun run build
+bun run test
+bunx playwright install chromium webkit
+bun run test:browser
+bun run docs:build
+bun run test:site
 ```
 
 Browser checks use the real renderer and SDK with controlled transport responses. Live-data and native installer checks provide separate evidence for the public service and operating systems.
 
-`npm run preview` serves the renderer production build on port 5173. Bun can invoke the same scripts after npm installs dependencies.
+`bun run preview` serves the renderer production build on port 5173.
 
 ## Native and desktop builds
 
 ```sh
-npm run desktop:pack -- --asset BTC
-npm run desktop:dist -- --asset SOL --arch arm64
+bun run desktop:pack -- --asset BTC
+bun run desktop:dist -- --asset SOL --arch arm64
 ```
 
 Build on the target OS. `--asset` accepts BTC, SOL, ETH, or HYPE. Mac supports `arm64` and `x64`; Windows and Linux target `x64`. Mac builds require the Xcode Command Line Tools and target macOS 13 or newer.
 
 On Mac, the packaging command builds a native Swift `ScreenSaverView` with a `WKWebView` that loads the bundled renderer. The example creates Solana's `.saver` bundle in DMG/ZIP archives. `desktop:pack` produces an unpacked bundle, such as `release/bitcoin-macos-arm64/Bloxwap Bitcoin Screensaver.saver`; install it in a Screen Savers folder and select it in macOS to test the real system host.
 
-On Windows and Linux, packaging builds the Electron app with its edition metadata, tray, and optional idle controls. `npm run desktop` runs that Electron host locally for development; it is not the Mac distribution path.
+On Windows and Linux, packaging builds the Electron app with its edition metadata, tray, and optional idle controls. `bun run desktop` runs that Electron host locally for development; it is not the Mac distribution path.
 
 Output directories are isolated by edition, OS, and architecture. All native downloads bundle the same web display and third-party notices. Docs tooling stays outside the packages. Browser tests verify the shared renderer; native macOS bundle loading and system preview need their own verification.
 
@@ -74,12 +76,12 @@ This standalone harness checks bundle/runtime behavior. macOS Screen Saver setti
 
 ## Shared design assets
 
-Canonical icons, brand geometry, fonts, tokens, and chart math are bundled with provenance hashes. A public build needs no private sibling checkout. Documentation styles import `@bloxwap/hig/tokens/css` from the published `@bloxwap/hig@0.2.0` package. Its MIT notice ships at `public/licenses/hig-MIT.txt`.
+Canonical icons, brand geometry, fonts, tokens, and chart math are bundled with provenance hashes. A public build needs no private sibling checkout. Documentation styles import `@bloxwap/hig/tokens/css` and `@bloxwap/hig/react/css/base` from the published `@bloxwap/hig` package alongside the component subset in `apps/docs/app/hig-subset.css`. Its MIT notice ships at `apps/docs/public/licenses/hig-MIT.txt`.
 
 Maintainers with the sibling monorepo can refresh the snapshot:
 
 ```sh
-npm run sync:bloxwap
+bun run sync:bloxwap
 ```
 
 Keep source hashes and licenses with the assets. See [data and display](/docs/data-and-display) and [releasing](/docs/releasing) for the rendering contract and release automation.

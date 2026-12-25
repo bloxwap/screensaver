@@ -6,8 +6,18 @@ import react from '@vitejs/plugin-react';
 import { VitePWA, type ManifestOptions } from 'vite-plugin-pwa';
 import assets from './config/assets.json' with { type: 'json' };
 
-const PRECACHE_EXTENSIONS = new Set(['.js', '.css', '.html', '.svg', '.png', '.woff2', '.ttf', '.wasm', '.txt', '.webmanifest']);
-const PRECACHE_EXCLUDED = new Set(['sw.js', 'trayTemplate.png']);
+const PRECACHE_EXTENSIONS = new Set(['.js', '.css', '.html', '.svg', '.png', '.woff2', '.wasm', '.webmanifest']);
+// vite-plugin-pwa appends includeAssets, manifest icons, and manifest.webmanifest after manifestTransforms;
+// exclude them from walkDist so every precached asset appears exactly once.
+const PRECACHE_EXCLUDED = new Set([
+  'sw.js',
+  'trayTemplate.png',
+  'icon.svg',
+  'apple-touch-icon.png',
+  'icon-192.png',
+  'icon-512.png',
+  'manifest.webmanifest',
+]);
 
 async function walkDist(directory: string, root = directory): Promise<{ url: string; revision: string | null; size: number }[]> {
   const entries = await readdir(directory, { withFileTypes: true });

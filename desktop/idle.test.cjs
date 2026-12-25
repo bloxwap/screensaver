@@ -5,9 +5,11 @@ const base = { enabled: true, active: false, locked: false, idleState: 'idle', i
 
 test('idle activation respects preferences, OS locks, availability, and cooldown', () => {
   assert.equal(idleAction(base), 'start');
-  for (const change of [{ enabled: false }, { locked: true }, { cooldown: true }, { idleState: 'unknown' }, { idleState: 'locked' }, { idleSeconds: 299 }, { idleSeconds: Number.NaN }]) {
+  for (const change of [{ enabled: false }, { locked: true }, { cooldown: true }, { idleState: 'unknown' }, { idleState: 'locked' }, { idleSeconds: 299 }, { idleSeconds: Number.NaN }, { threshold: 0 }, { threshold: -10 }, { threshold: Number.NaN }, { threshold: Number.NEGATIVE_INFINITY }]) {
     assert.equal(idleAction({ ...base, ...change }), 'none');
   }
+  assert.equal(idleAction(null), 'none');
+  assert.equal(idleAction(undefined), 'none');
 });
 test('activity, a lock, or disabling auto-start dismisses an active saver', () => {
   assert.equal(idleAction({ ...base, active: true, idleSeconds: 5 }), 'none');

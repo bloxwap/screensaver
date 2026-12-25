@@ -1,6 +1,6 @@
 # Screensaver releases
 
-The [Desktop installers workflow](https://github.com/bloxwap/screensaver/actions/workflows/desktop.yml) owns desktop builds and public release assets. The [Documentation workflow](https://github.com/bloxwap/screensaver/actions/workflows/docs.yml) deploys the site from a verified release manifest.
+The [Desktop installers workflow](https://github.com/bloxwap/screensaver/actions/workflows/desktop.yml) owns desktop builds and public release assets. The [Website workflow](https://github.com/bloxwap/screensaver/actions/workflows/docs.yml) deploys the site from a verified release manifest.
 
 ## Build matrix
 
@@ -57,12 +57,12 @@ Build from the latest valid stable release, or the latest preview when no stable
 
 ```sh
 node scripts/fetch-release.mjs
-npm run docs:check
-npm run docs:build
-npm run docs:preview
+bun run docs:check
+bun run docs:build
+bun run docs:preview
 ```
 
-Use `node scripts/fetch-release.mjs --tag TAG` to select a release. The release workflow explicitly dispatches the documentation refresh. Stable publication selects its tag; preview publication preserves a valid stable homepage when one already exists.
+Use `node scripts/fetch-release.mjs --tag TAG` to select a release. Stable tag publication automatically dispatches the Website workflow (`docs.yml`) with `-f release_tag="$RELEASE_TAG"`. Preview publication does not auto-dispatch `docs.yml`; dispatch `gh workflow run docs.yml` manually to refresh the site after a preview release (without `--tag`, `fetch-release.mjs` still prefers and preserves an existing valid stable release).
 
 Malformed, incomplete, or failed release data must not overwrite the last known-good manifest. Review `config/releases.json` before committing a manually selected manifest.
 
@@ -76,7 +76,7 @@ For a website rollback, select a previous verified tag and rebuild/redeploy the 
 
 Record the tag, commit, workflow run, artifact hashes, and tested OS/browser versions in [launch issue #12](https://github.com/bloxwap/screensaver/issues/12).
 
-The native build and standalone `ScreenSaverView`/`WKWebView` smoke check have passed on macOS 27.2. Sustained rendering inside the actual macOS System Settings/`legacyScreenSaver` host remains unverified. The [compatibility note](apps/docs/content/docs/troubleshooting.mdx#macos-host-compatibility) links the developer-reported macOS 26.4 issue; it does not establish a fix or a failure on every Mac. Keep real-host certification open in [#14](https://github.com/bloxwap/screensaver/issues/14).
+The native build and standalone `ScreenSaverView`/`WKWebView` smoke check have passed on macOS 15.7.9 (Apple Silicon and Intel) and macOS 27.2.1 (Apple Silicon). Direct testing inside Apple's `ScreenSaverEngine`/`WallpaperAgent`/`legacyScreenSaver` host on macOS 27.2.1 (Build 26B131, Apple Silicon, dual-display) reproduced FB22353950 (~3-second window occlusion and freeze), leaving sustained rendering on macOS 26.4+ blocked on Apple's host fix; see the [compatibility note](apps/docs/content/docs/troubleshooting.mdx#macos-host-compatibility). Keep real-host certification open in [#14](https://github.com/bloxwap/screensaver/issues/14).
 
 - Check all 12 asset × OS choices without GitHub sign-in, including every advertised architecture and format.
 - On Mac, inspect the archived `.saver`, install it in a Screen Savers folder, select it in macOS settings, and verify real system preview/activation/dismissal, the correct asset, connected-display behavior, and bundle removal. Test the actual macOS host as well as the standalone native harness.

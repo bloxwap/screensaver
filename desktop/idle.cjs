@@ -8,10 +8,12 @@ function validateSettings(value) {
   return { idleEnabled: value.idleEnabled, idleMinutes: value.idleMinutes };
 }
 
-function idleAction({ enabled, active, locked, idleState, idleSeconds, threshold, cooldown }) {
+function idleAction(input) {
+  if (!input || typeof input !== 'object') return 'none';
+  const { enabled, active, locked, idleState, idleSeconds, threshold, cooldown } = input;
   if (locked || idleState === 'locked' || !enabled) return active ? 'dismiss' : 'none';
   if (active) return idleSeconds < 2 ? 'dismiss' : 'none';
-  if (cooldown || idleState === 'unknown' || !Number.isFinite(idleSeconds)) return 'none';
+  if (cooldown || idleState === 'unknown' || !Number.isFinite(idleSeconds) || !Number.isFinite(threshold) || threshold <= 0) return 'none';
   return idleSeconds >= threshold ? 'start' : 'none';
 }
 

@@ -17,13 +17,19 @@ async function response(url, { api = false, fetchImpl = fetch } = {}) {
 }
 
 export async function fetchReleaseManifest(release, { fetchImpl = fetch } = {}) {
+  if (!release || typeof release !== 'object') throw new Error('Invalid GitHub release payload');
   if (release.draft) throw new Error('Draft releases are not public downloads');
-  const manifestAsset = release.assets?.find((asset) => asset.name === 'release-manifest.json');
-  const checksumsAsset = release.assets?.find((asset) => asset.name === 'SHA256SUMS');
+  const assets = Array.isArray(release.assets) ? release.assets : [];
+  const manifestAsset = assets.find((asset) => asset && typeof asset === 'object' && asset.name === 'release-manifest.json');
+  const checksumsAsset = assets.find((asset) => asset && typeof asset === 'object' && asset.name === 'SHA256SUMS');
   if (!manifestAsset || !checksumsAsset) throw new Error('Release has no verified manifest/checksums');
+  if (typeof release.tag_name !== 'string' || !release.tag_name) throw new Error('Release has no tag name');
   const prefix = `https://github.com/${REPOSITORY}/releases/download/${encodeURIComponent(release.tag_name)}/`;
   if (manifestAsset.browser_download_url !== `${prefix}release-manifest.json` || checksumsAsset.browser_download_url !== `${prefix}SHA256SUMS`) throw new Error('Unexpected release metadata URL');
-  if (manifestAsset.size > 1_000_000 || checksumsAsset.size > 100_000) throw new Error('Release metadata is unexpectedly large');
+  if (
+    !Number.isSafeInteger(manifestAsset.size) || manifestAsset.size <= 0 || manifestAsset.size > 1_000_000
+    || !Number.isSafeInteger(checksumsAsset.size) || checksumsAsset.size <= 0 || checksumsAsset.size > 100_000
+  ) throw new Error('Release metadata is unexpectedly large');
   const manifest = validateManifest(await (await response(manifestAsset.browser_download_url, { fetchImpl })).json());
   verifyReleaseAssets(manifest, release);
   const checksums = await (await response(checksumsAsset.browser_download_url, { fetchImpl })).text();
@@ -60,7 +66,9 @@ export async function fetchCurrentRelease({ tag, fetchImpl = fetch, log = consol
     releases.push(...items);
     nextUrl = nextReleasesPage(res.headers.get('link'));
   }
-  const candidates = releases.filter((release) => !release.draft).sort((a, b) => Number(a.prerelease) - Number(b.prerelease) || Date.parse(b.published_at) - Date.parse(a.published_at));
+  const candidates = releases
+    .filter((release) => release && typeof release === 'object' && !release.draft)
+    .sort((a, b) => Number(Boolean(a.prerelease)) - Number(Boolean(b.prerelease)) || (Date.parse(b.published_at) || 0) - (Date.parse(a.published_at) || 0));
   for (const release of candidates) {
     try { return await fetchReleaseManifest(release, { fetchImpl }); }
     catch (error) { log(`Skipped release ${release.tag_name}: ${error.message}`); }

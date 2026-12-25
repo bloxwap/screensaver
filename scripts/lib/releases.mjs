@@ -6,7 +6,7 @@ import { basename, join } from 'node:path';
 export const REPOSITORY = 'bloxwap/screensaver';
 export const CATALOG = JSON.parse(readFileSync(new URL('../../config/assets.json', import.meta.url), 'utf8'));
 export const EMPTY_MANIFEST = Object.freeze({ schemaVersion: 1, version: null, tag: null, publishedAt: null, releaseUrl: null, channel: 'unreleased', downloads: [] });
-export const TARGETS = Object.freeze([
+const TARGETS = Object.freeze([
   { platform: 'macos', arch: 'arm64', formats: ['dmg', 'zip'] },
   { platform: 'macos', arch: 'x64', formats: ['dmg', 'zip'] },
   { platform: 'windows', arch: 'x64', formats: ['exe'] },
@@ -18,6 +18,7 @@ const SHA256 = /^[a-f0-9]{64}$/;
 
 /** Schema 1 releases predating native Mac support are applications, regardless of OS. */
 export function downloadKind(download) {
+  if (!download || typeof download !== 'object') throw new Error('Invalid download entry');
   if (download.kind === undefined) return 'application';
   if (!['screensaver', 'application'].includes(download.kind)) throw new Error(`Invalid download kind: ${download.filename}`);
   return download.kind;
@@ -42,7 +43,7 @@ export function releaseAssetUrl(tag, filename, repository = REPOSITORY) {
 
 /** Validate the complete public contract, including all 12 asset/OS choices and advertised architectures. */
 export function validateManifest(manifest, { catalog = CATALOG, repository = REPOSITORY, requireCurrentKinds = false } = {}) {
-  if (!manifest || manifest.schemaVersion !== 1 || !Array.isArray(manifest.downloads)) throw new Error('Invalid release manifest schema');
+  if (!manifest || typeof manifest !== 'object' || manifest.schemaVersion !== 1 || !Array.isArray(manifest.downloads)) throw new Error('Invalid release manifest schema');
   if (manifest.channel === 'unreleased') {
     if (manifest.downloads.length || ['version', 'tag', 'publishedAt', 'releaseUrl'].some((key) => manifest[key] !== null)) throw new Error('Unreleased manifest must contain no downloads or version');
     return manifest;
@@ -106,8 +107,9 @@ export async function createManifest({ directory, version, tag, channel, publish
     }
     if (name === 'signing.json') {
       const report = JSON.parse(await readFile(file, 'utf8'));
-      if (report.schemaVersion !== 1 || report.channel !== channel || !Array.isArray(report.files)) throw new Error(`Invalid signing report: ${file}`);
+      if (!report || typeof report !== 'object' || report.schemaVersion !== 1 || report.channel !== channel || !Array.isArray(report.files)) throw new Error(`Invalid signing report: ${file}`);
       for (const proof of report.files) {
+        if (!proof || typeof proof !== 'object' || typeof proof.filename !== 'string') throw new Error(`Invalid signing evidence entry: ${file}`);
         if (proofs.has(proof.filename)) throw new Error(`Duplicate signing evidence: ${proof.filename}`);
         proofs.set(proof.filename, { ...proof, platform: report.platform, reportedAsset: report.asset, reportedVersion: report.version, reportedArch: report.arch });
       }
@@ -139,18 +141,24 @@ export function checksumText(manifest) {
 /** Cross-check the manifest against actual uploaded GitHub assets, never inferred URL templates alone. */
 export function verifyReleaseAssets(manifest, release, { allowDraft = false } = {}) {
   validateManifest(manifest);
+  if (manifest.channel === 'unreleased') throw new Error('Cannot verify release assets for an unreleased manifest');
+  if (!release || typeof release !== 'object' || !Array.isArray(release.assets)) throw new Error('Invalid GitHub release payload');
   if (release.tag_name !== manifest.tag || Boolean(release.prerelease) !== (manifest.channel === 'preview')) throw new Error('Release channel/tag does not match manifest');
-  const assets = new Map(release.assets.map((asset) => [asset.name, asset]));
+  const assets = new Map();
+  for (const asset of release.assets) {
+    if (asset && typeof asset === 'object' && typeof asset.name === 'string') assets.set(asset.name, asset);
+  }
   for (const entry of manifest.downloads) {
     const asset = assets.get(entry.filename);
     // GitHub uses an untagged provisional URL until a newly created draft is published.
     // Permit only that exact repository/file form during explicit draft verification.
     const draftPrefix = `https://github.com/${REPOSITORY}/releases/download/`;
-    const draftPath = asset?.browser_download_url?.startsWith(draftPrefix) ? asset.browser_download_url.slice(draftPrefix.length) : '';
+    const downloadUrl = typeof asset?.browser_download_url === 'string' ? asset.browser_download_url : '';
+    const draftPath = downloadUrl.startsWith(draftPrefix) ? downloadUrl.slice(draftPrefix.length) : '';
     const provisionalTag = draftPath.split('/')[0];
     const draftUrlMatches = allowDraft && release.draft === true && /^untagged-[a-f0-9]+$/.test(provisionalTag)
       && draftPath === `${provisionalTag}/${encodeURIComponent(entry.filename)}`;
-    if (!asset || asset.size !== entry.size || (asset.browser_download_url !== entry.url && !draftUrlMatches) || asset.state !== 'uploaded') throw new Error(`Release asset missing or mismatched: ${entry.filename}`);
+    if (!asset || asset.size !== entry.size || (downloadUrl !== entry.url && !draftUrlMatches) || asset.state !== 'uploaded') throw new Error(`Release asset missing or mismatched: ${entry.filename}`);
     if (draftUrlMatches && asset.digest !== `sha256:${entry.sha256}`) throw new Error(`Draft artifact checksum missing or mismatched: ${entry.filename}`);
     if (asset.digest && asset.digest !== `sha256:${entry.sha256}`) throw new Error(`Uploaded artifact checksum mismatch: ${entry.filename}`);
   }
@@ -160,8 +168,10 @@ export function verifyReleaseAssets(manifest, release, { allowDraft = false } = 
 /** Decide whether a retry can safely continue without replacing public binaries. */
 export function releaseResumeState(manifest, release, { sourceSha, tagCommitSha = null, publishedManifest = null } = {}) {
   validateManifest(manifest);
+  if (manifest.channel === 'unreleased') throw new Error('Cannot resume or verify an unreleased manifest');
   if (!/^[a-f0-9]{40}$/.test(sourceSha ?? '')) throw new Error('Release recovery requires a full source commit SHA');
   if (!release) return 'create';
+  if (typeof release !== 'object') throw new Error('Invalid GitHub release payload');
   if (release.tag_name !== manifest.tag || Boolean(release.prerelease) !== (manifest.channel === 'preview')) throw new Error('Existing release has a different tag or channel');
   if (release.draft) {
     if (release.target_commitish !== sourceSha && tagCommitSha !== sourceSha) throw new Error('Existing draft targets a different source commit');
@@ -175,8 +185,8 @@ export function releaseResumeState(manifest, release, { sourceSha, tagCommitSha 
   if (publishedManifest.tag !== manifest.tag || publishedManifest.version !== manifest.version || publishedManifest.channel !== manifest.channel) throw new Error('Published release metadata does not match the requested release');
   const publishedDownloads = new Map(publishedManifest.downloads.map((entry) => [entry.filename, entry]));
   for (const entry of manifest.downloads) {
-    const uploaded = release.assets.find((asset) => asset.name === entry.filename);
-    if (uploaded.digest !== `sha256:${entry.sha256}`) throw new Error(`Cannot prove the published artifact is unchanged: ${entry.filename}`);
+    const uploaded = release.assets.find((asset) => asset && typeof asset === 'object' && asset.name === entry.filename);
+    if (!uploaded || uploaded.digest !== `sha256:${entry.sha256}`) throw new Error(`Cannot prove the published artifact is unchanged: ${entry.filename}`);
     const published = publishedDownloads.get(entry.filename);
     if (!published || published.sha256 !== entry.sha256 || downloadKind(published) !== downloadKind(entry) || published.signed !== entry.signed) throw new Error(`Cannot change the kind or verification metadata of a public artifact: ${entry.filename}`);
   }

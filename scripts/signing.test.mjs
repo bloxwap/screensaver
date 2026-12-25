@@ -110,8 +110,9 @@ function macRunner(calls, { channel = 'stable', wrongAsset = false, wrongArchite
           'Contents/Resources/dist/assets/index.js': '/* renderer */',
           'Contents/Resources/dist/third-party-notices.txt': 'notices',
           'Contents/Resources/dist/brand/BTC.svg': '<svg/>',
-          'Contents/Resources/dist/brand/BloxwapSans-Variable.woff2': 'font',
-          'Contents/Resources/dist/brand/BloxwapMono-Variable.woff2': 'font',
+          'Contents/Resources/dist/brand/BloxwapSans-Variable.latin.woff2': 'font',
+          'Contents/Resources/dist/brand/BloxwapSans-Variable.other.woff2': 'font',
+          'Contents/Resources/dist/brand/BloxwapMono-Variable.latin.woff2': 'font',
         };
         for (const [name, content] of Object.entries(contents)) { mkdirSync(path.dirname(path.join(bundle, name)), { recursive: true }); writeFileSync(path.join(bundle, name), content); }
       }
@@ -207,8 +208,14 @@ test('stable verification refuses the wrong OS and the CLI rejects ambiguous fla
 });
 
 test('signing-preflight covers invalid platforms, missing notarization credentials, defaults, and main output', (t) => {
+  const prevChannel = process.env.SCREENSAVER_RELEASE_CHANNEL;
+  delete process.env.SCREENSAVER_RELEASE_CHANNEL;
+  t.after(() => {
+    if (prevChannel === undefined) delete process.env.SCREENSAVER_RELEASE_CHANNEL;
+    else process.env.SCREENSAVER_RELEASE_CHANNEL = prevChannel;
+  });
   assert.throws(() => signingPlatform('solaris'), /must be macos, windows, or linux/);
-  assert.equal(signingPreflight().channel, process.env.SCREENSAVER_RELEASE_CHANNEL ?? 'preview');
+  assert.equal(signingPreflight().channel, 'preview');
   assert.equal(signingEnvironment().SCREENSAVER_RELEASE_CHANNEL, 'preview');
   assert.throws(() => signingEnvironment({ channel: 'beta' }), /preview or stable/);
   assert.throws(
@@ -426,4 +433,36 @@ test('verify-signing covers execute, edge validations, and main execution', asyn
   await verifySigningMain(['--platform', 'linux', '--channel', 'preview', '--directory', linuxDir]);
   assert.match(logs.at(-1), /no publisher-signing claim/);
   await assert.rejects(verifySigningMain(['--platform', 'bad']), /Signing platform/);
+});
+
+test('signing validators block Object.prototype keys, quadratic ReDoS, and null notarization payloads', async (t) => {
+  for (const key of ['toString', '__proto__', 'constructor', 'valueOf']) {
+    assert.throws(() => signingPlatform(key), /Signing platform must be macos, windows, or linux/);
+    assert.throws(() => signingPreflight({ platform: key, channel: 'preview', env: {} }), /Signing platform must be macos, windows, or linux/);
+  }
+
+  // Invalid prototype-key platform must reject before touching an existing signing.json.
+  const dir = await fixture(t, 'linux', ['AppImage', 'deb']);
+  await verifySigning({ platform: 'linux', channel: 'preview', directory: dir });
+  await assert.rejects(verifySigning({ platform: 'toString', channel: 'preview', directory: dir }), /Signing platform must be macos, windows, or linux/);
+  assert.ok(await readFile(path.join(dir, 'signing.json'), 'utf8'));
+
+  // assertDeveloperIdSignature must run in linear time on adversarial repeated flags= lines.
+  const adversarial = `Authority=Developer ID Application: Example\nTeamIdentifier=ABCDE12345\nCodeDirectory ${'flags='.repeat(5_000)}nope`;
+  const started = performance.now();
+  assert.throws(() => assertDeveloperIdSignature(adversarial), /hardened runtime/);
+  assert.ok(performance.now() - started < 1_000, 'assertDeveloperIdSignature should complete in linear time');
+  assert.throws(() => assertDeveloperIdSignature(null), /Developer ID/);
+  assert.doesNotThrow(() => assertDeveloperIdSignature('Authority=Developer ID Application: Example\nTeamIdentifier=ABCDE12345\nCodeDirectory v=20500 flags=runtime'));
+
+  // assertAcceptedNotarization must reject JSON primitives/null cleanly without TypeError.
+  for (const raw of ['null', '[]', '123', '"Accepted"']) {
+    assert.throws(() => assertAcceptedNotarization(raw), (err) => !(err instanceof TypeError) && /not accepted/.test(err.message));
+  }
+  for (const bad of [null, undefined, 123, {}]) {
+    assert.throws(() => developerIdentity(bad), (err) => !(err instanceof TypeError) && /Developer ID Application/.test(err.message));
+  }
+  for (const badArgs of [null, undefined, [null], ['--platform', null]]) {
+    assert.throws(() => parseSigningArgs(badArgs), (err) => !(err instanceof TypeError) && /Invalid signing arguments/.test(err.message));
+  }
 });

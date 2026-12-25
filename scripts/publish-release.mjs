@@ -50,21 +50,37 @@ const pendingUploads = (await Promise.all(files.map(async (file) => {
     if (uploaded.size !== entry.size || uploaded.digest !== `sha256:${entry.sha256}`) throw new Error(`Draft already contains a different artifact: ${entry.filename}`);
     return null;
   }
-  return file;
+  return { file, size: entry.size };
 }))).filter(Boolean);
-const UPLOAD_BATCH_SIZE = 4;
-const UPLOAD_CONCURRENCY = 4;
-const batches = [];
-for (let index = 0; index < pendingUploads.length; index += UPLOAD_BATCH_SIZE) {
-  batches.push(pendingUploads.slice(index, index + UPLOAD_BATCH_SIZE));
+// Schedule largest files first across a fixed worker pool so no worker stalls behind a wave barrier.
+pendingUploads.sort((a, b) => b.size - a.size);
+const UPLOAD_CONCURRENCY = 6;
+let cursor = 0;
+let failed = false;
+async function uploadWithRetry(file) {
+  for (let attempt = 1; ; attempt++) {
+    try {
+      const uploadArgs = ['release', 'upload', manifest.tag, file, '--repo', REPOSITORY];
+      if (attempt > 1) uploadArgs.push('--clobber');
+      await execFileAsync('gh', uploadArgs, { encoding: 'utf8' });
+      return;
+    } catch (error) {
+      if (attempt >= 3) throw error;
+      await new Promise((done) => setTimeout(done, attempt * 2_000));
+    }
+  }
 }
-for (let index = 0; index < batches.length; index += UPLOAD_CONCURRENCY) {
-  await Promise.all(
-    batches.slice(index, index + UPLOAD_CONCURRENCY).map((batch) =>
-      execFileAsync('gh', ['release', 'upload', manifest.tag, ...batch, '--repo', REPOSITORY], { encoding: 'utf8' }),
-    ),
-  );
-}
+await Promise.all(Array.from({ length: Math.min(UPLOAD_CONCURRENCY, pendingUploads.length) }, async () => {
+  while (!failed && cursor < pendingUploads.length) {
+    const item = pendingUploads[cursor++];
+    try {
+      await uploadWithRetry(item.file);
+    } catch (error) {
+      failed = true;
+      throw error;
+    }
+  }
+}));
 // Retrying an incomplete matching draft can regenerate metadata; public assets are never overwritten.
 gh('release', 'upload', manifest.tag, resolve(values.metadata, 'release-manifest.json'), resolve(values.metadata, 'SHA256SUMS'), '--repo', REPOSITORY, '--clobber');
 // REST lookup by pending tag cannot find a draft. The CLI resolves its database id via GraphQL.

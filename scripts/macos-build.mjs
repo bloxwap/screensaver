@@ -8,6 +8,27 @@ import { signMacOSBundle } from './sign-macos-bundle.mjs';
 
 const MINIMUM_SYSTEM_VERSION = '13.0';
 const SWIFT_ARCHITECTURES = { arm64: 'arm64', x64: 'x86_64' };
+const MACOS_EXCLUDED_FILES = new Set([
+  'sw.js',
+  'icon-192.png',
+  'icon-512.png',
+  'apple-touch-icon.png',
+  'icon.svg',
+  'trayTemplate.png',
+]);
+
+function includeMacOSRendererFile(root, file, symbol) {
+  const rel = path.relative(root, file).split(path.sep).join('/');
+  if (!rel) return true;
+  if (MACOS_EXCLUDED_FILES.has(rel)) return false;
+  if (/^workbox-.*\.js$/.test(rel)) return false;
+  if (/^manifest(?:-[a-z0-9]+)?\.webmanifest$/.test(rel)) return false;
+  if (/^assets\/(?:workbox-window\.|virtual_pwa-register-|InstallDialog-)/.test(rel)) return false;
+  if (/^brand\/(?:SpaceGrotesk-Bold\.|.*-OFL\.txt$)/.test(rel)) return false;
+  const coinSvg = /^brand\/([A-Z0-9]+)\.svg$/.exec(rel);
+  if (coinSvg && coinSvg[1] !== symbol) return false;
+  return true;
+}
 
 export function execute(command, args, options = {}) {
   const result = spawnSync(command, args, { encoding: 'utf8', maxBuffer: 8 * 1024 * 1024, ...options });
@@ -47,8 +68,9 @@ export async function verifyDiskImage(image, { run = execute, pause = delay, rep
 }
 
 export function macOSBuildPlan(input = {}) {
-  if (input.platform && input.platform !== 'macos') throw new Error('Native screen saver bundles are only built for macos.');
-  const options = desktopOptions({ ...input, platform: 'macos' });
+  const optionsInput = input ?? {};
+  if (optionsInput.platform && optionsInput.platform !== 'macos') throw new Error('Native screen saver bundles are only built for macos.');
+  const options = desktopOptions({ ...optionsInput, platform: 'macos' });
   const moduleName = `Bloxwap${options.asset.symbol}Screensaver`;
   const bundle = path.join(options.outputDirectory, `${options.productName}.saver`);
   return {
@@ -63,6 +85,7 @@ export function macOSBuildPlan(input = {}) {
     resources: path.join(bundle, 'Contents/Resources'),
     sourceDirectory: path.join(options.projectRoot, 'native/macos'),
     workDirectory: path.join(options.projectRoot, '.cache/native-macos', `${options.asset.slug}-${options.arch}`),
+    moduleCacheDirectory: path.join(options.projectRoot, '.cache/native-macos', `module-cache-${options.arch}`),
   };
 }
 
@@ -91,6 +114,7 @@ function escapeXML(value) {
 }
 
 export function metadataPlist(metadata) {
+  if (!metadata || typeof metadata !== 'object') throw new Error('Invalid bundle metadata.');
   const entries = Object.entries(metadata).map(([key, value]) => `  <key>${escapeXML(key)}</key>\n  ${typeof value === 'boolean' ? `<${value ? 'true' : 'false'}/>` : `<string>${escapeXML(value)}</string>`}`).join('\n');
   return `<?xml version="1.0" encoding="UTF-8"?>\n<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">\n<plist version="1.0">\n<dict>\n${entries}\n</dict>\n</plist>\n`;
 }
@@ -101,10 +125,12 @@ export function swiftArguments(plan, sdk, sources) {
     '-module-name', plan.moduleName,
     '-sdk', sdk,
     '-target', `${plan.swiftArchitecture}-apple-macosx${MINIMUM_SYSTEM_VERSION}`,
-    '-module-cache-path', path.join(plan.workDirectory, 'module-cache'),
+    '-module-cache-path', plan.moduleCacheDirectory ?? path.join(plan.workDirectory, 'module-cache'),
     '-framework', 'ScreenSaver', '-framework', 'AppKit', '-framework', 'WebKit',
     // swiftc normally emits a dylib; the screen saver engine loads MH_BUNDLE plugins.
     '-Xlinker', '-bundle',
+    '-Xlinker', '-dead_strip',
+    '-Xlinker', '-x',
     ...sources,
     '-o', plan.binary,
   ];
@@ -137,8 +163,9 @@ export async function verifyMacOSBundle(plan, run = execute) {
     `Contents/MacOS/${plan.identity}`, 'Contents/Info.plist', 'Contents/Resources/edition.json',
     'Contents/Resources/dist/index.html', 'Contents/Resources/dist/third-party-notices.txt',
     `Contents/Resources/dist/brand/${plan.asset.symbol}.svg`,
-    'Contents/Resources/dist/brand/BloxwapSans-Variable.woff2',
-    'Contents/Resources/dist/brand/BloxwapMono-Variable.woff2',
+    'Contents/Resources/dist/brand/BloxwapSans-Variable.latin.woff2',
+    'Contents/Resources/dist/brand/BloxwapSans-Variable.other.woff2',
+    'Contents/Resources/dist/brand/BloxwapMono-Variable.latin.woff2',
   ];
   for (const file of required) if (!files.has(file)) throw new Error(`Native screen saver is missing ${file}.`);
   if ([...files].some((file) => /(?:^|\/)(?:node_modules|desktop|apps)(?:\/|$)/.test(file) || /\.app\//.test(file) || file.endsWith('.asar'))) {
@@ -157,7 +184,7 @@ export async function buildMacOS(input = {}, { run = execute, host = process.pla
   if (host !== 'darwin') throw new Error('Native .saver bundles require a macOS build host with Xcode command-line tools.');
   const plan = macOSBuildPlan(input);
   const renderer = path.join(plan.projectRoot, 'dist');
-  if (!(await stat(path.join(renderer, 'index.html')).catch(() => null))?.isFile()) throw new Error('Missing dist/index.html. Run npm run build or omit --skip-build.');
+  if (!(await stat(path.join(renderer, 'index.html')).catch(() => null))?.isFile()) throw new Error('Missing dist/index.html. Run bun run build or omit --skip-build.');
   const sources = (await readdir(plan.sourceDirectory)).filter((file) => file.endsWith('.swift')).sort().map((file) => path.join(plan.sourceDirectory, file));
   if (sources.length === 0) throw new Error('No native screen saver Swift sources found.');
   const sdk = run('xcrun', ['--show-sdk-path']);
@@ -171,9 +198,13 @@ export async function buildMacOS(input = {}, { run = execute, host = process.pla
     mkdir(path.dirname(plan.binary), { recursive: true }),
     mkdir(plan.resources, { recursive: true }),
     mkdir(plan.workDirectory, { recursive: true }),
+    mkdir(plan.moduleCacheDirectory, { recursive: true }),
   ]);
   await Promise.all([
-    cp(renderer, path.join(plan.resources, 'dist'), { recursive: true }),
+    cp(renderer, path.join(plan.resources, 'dist'), {
+      recursive: true,
+      filter: (file) => includeMacOSRendererFile(renderer, file, plan.asset.symbol),
+    }),
     writeFile(path.join(plan.resources, 'edition.json'), `${JSON.stringify({ symbol: plan.asset.symbol, name: plan.asset.name, slug: plan.asset.slug }, null, 2)}\n`),
     writeFile(path.join(plan.bundle, 'Contents/Info.plist'), metadataPlist(bundleMetadata(plan))),
     writeFile(path.join(plan.bundle, 'Contents/PkgInfo'), 'BNDL????'),

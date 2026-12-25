@@ -15,6 +15,7 @@ export const DEFAULT_ASSET = ASSETS[0];
 
 /** URL input is never used directly as a subscription, image path, or trade destination. */
 export function getAsset(symbol: string | null | undefined): Asset {
-  const normalized = symbol?.trim().toUpperCase();
+  if (typeof symbol !== 'string') return DEFAULT_ASSET;
+  const normalized = symbol.trim().toUpperCase();
   return ASSETS.find((asset) => asset.symbol === normalized) ?? DEFAULT_ASSET;
 }

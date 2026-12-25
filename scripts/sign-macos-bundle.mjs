@@ -29,6 +29,7 @@ function securityInput(run, args) {
 }
 
 export function developerIdentity(output) {
+  if (typeof output !== 'string') throw new Error('The signing certificate must contain exactly one valid Developer ID Application identity.');
   const identities = [...output.matchAll(/\b([A-Fa-f0-9]{40})\s+"(Developer ID Application:[^"]+)"/g)];
   if (identities.length !== 1) throw new Error('The signing certificate must contain exactly one valid Developer ID Application identity.');
   return identities[0][1];
@@ -66,7 +67,9 @@ function notaryProfile(run, env, keychain, profile) {
 export function assertAcceptedNotarization(output) {
   let value;
   try { value = JSON.parse(output); } catch { throw new Error('The notarization service did not return a JSON result.'); }
-  if (value.status !== 'Accepted' || typeof value.id !== 'string') throw new Error('Notarization was not accepted. Inspect the submission in the Apple developer account before publishing.');
+  if (!value || typeof value !== 'object' || value.status !== 'Accepted' || typeof value.id !== 'string') {
+    throw new Error('Notarization was not accepted. Inspect the submission in the Apple developer account before publishing.');
+  }
   return value.id;
 }
 

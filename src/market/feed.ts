@@ -2,9 +2,8 @@ import { HttpTransport } from '@bloxwap/hyperliquid/transport/http';
 import { WebSocketTransport } from '@bloxwap/hyperliquid/transport/websocket';
 import { candleSnapshot, type CandleSnapshotParameters, type CandleSnapshotResponse } from '@bloxwap/hyperliquid/api/info/candleSnapshot';
 import { l2Book, type L2BookEvent, type L2BookParameters } from '@bloxwap/hyperliquid/api/subscription/l2Book';
-import { activeAssetCtx, type ActiveAssetCtxEvent, type ActiveAssetCtxParameters } from '@bloxwap/hyperliquid/api/subscription/activeAssetCtx';
 import { DEFAULT_ASSET, getAsset, type Asset } from '../assets';
-import { HISTORY_MS, appendPoint, bookQuote, candlePoints, initialSnapshot, mergePoints, positive, toPoint, type MarketSnapshot } from './model';
+import { HISTORY_MS, appendPoint, bookQuote, candlePoints, initialSnapshot, mergePoints, toPoint, type MarketSnapshot } from './model';
 
 export type FeedServices = {
   info: {
@@ -13,13 +12,12 @@ export type FeedServices = {
   createTransport: () => WebSocketTransport;
   createSubscriptions: (transport: WebSocketTransport) => {
     l2Book: (params: L2BookParameters, listener: (data: L2BookEvent) => void) => Promise<unknown>;
-    activeAssetCtx: (params: ActiveAssetCtxParameters, listener: (data: ActiveAssetCtxEvent) => void) => Promise<unknown>;
   };
 };
 
-/** One read-only connection shared by the price, chart and market summary. */
+/** One read-only connection shared by the price and chart. */
 export function startMarketFeed(publish: (snapshot: MarketSnapshot) => void, asset: Asset = DEFAULT_ASSET, services: Partial<FeedServices> = {}): () => void {
-  const symbol = getAsset(asset.symbol).symbol;
+  const symbol = getAsset(asset?.symbol).symbol;
   const abort = new AbortController();
   const info = services.info ?? (() => {
     const http = new HttpTransport({ timeout: 10_000 });
@@ -31,7 +29,6 @@ export function startMarketFeed(publish: (snapshot: MarketSnapshot) => void, ass
   const createTransport = services.createTransport ?? (() => new WebSocketTransport());
   const createSubscriptions = services.createSubscriptions ?? ((ws: WebSocketTransport) => ({
     l2Book: (params: L2BookParameters, listener: (data: L2BookEvent) => void) => l2Book({ transport: ws }, params, listener),
-    activeAssetCtx: (params: ActiveAssetCtxParameters, listener: (data: ActiveAssetCtxEvent) => void) => activeAssetCtx({ transport: ws }, params, listener),
   }));
   const state = initialSnapshot();
   let transport: WebSocketTransport | null = null;
@@ -75,10 +72,14 @@ export function startMarketFeed(publish: (snapshot: MarketSnapshot) => void, ass
       if (stopped || current !== transport) return;
       state.connection = event.detail;
       if (event.detail === 'connected') {
+        clearTimeout(retry);
         state.connectedAt = Date.now();
         void history();
       }
-      if (event.detail === 'disconnected') retry = setTimeout(connect, 5_000);
+      if (event.detail === 'disconnected') {
+        clearTimeout(retry);
+        retry = setTimeout(connect, 5_000);
+      }
       emit();
     });
     void subscriptions.l2Book({ coin: symbol, fast: true }, (book) => {
@@ -92,20 +93,6 @@ export function startMarketFeed(publish: (snapshot: MarketSnapshot) => void, ass
       if (stopped || current !== transport) return;
       state.connection = 'reconnecting';
       emit();
-      clearTimeout(retry);
-      retry = setTimeout(connect, 5_000);
-    });
-    void subscriptions.activeAssetCtx({ coin: symbol }, ({ coin, ctx }) => {
-      if (stopped || current !== transport || coin !== symbol || !ctx) return;
-      const previousDay = positive(ctx.prevDayPx);
-      const dayVolume = positive(ctx.dayNtlVlm);
-      if (state.previousDay === previousDay && state.dayVolume === dayVolume) return;
-      state.previousDay = previousDay;
-      state.dayVolume = dayVolume;
-      emit();
-    }).catch(() => {
-      // Retry the connection if either subscription could not be established.
-      if (stopped || current !== transport) return;
       clearTimeout(retry);
       retry = setTimeout(connect, 5_000);
     });

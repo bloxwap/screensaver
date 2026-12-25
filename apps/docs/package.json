@@ -6,7 +6,7 @@
   "scripts": {
     "dev": "next dev --port 3906",
     "build": "next build",
-    "check": "next typegen && node ../../scripts/tsc-or-tsrs.mjs --noEmit"
+    "check": "next typegen && tsrs --noEmit"
   },
   "dependencies": {
     "@bloxwap/font": "0.4.0",

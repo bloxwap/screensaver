@@ -98,6 +98,10 @@ test('edition metadata discards extra fields and refuses unsafe filesystem ident
   for (const name of ['', 'Bitcoin\nOther', '<Bitcoin>', 'x'.repeat(41)]) {
     assert.throws(() => validateEdition({ ...catalog[0], name }), /Invalid screensaver edition/);
   }
+  assert.throws(() => loadEdition(null), (err) => !(err instanceof TypeError) && /Invalid desktop directory/.test(err.message));
+  for (const appData of [null, undefined, '', '   ', 123]) {
+    assert.throws(() => editionIdentity(catalog[0], appData), (err) => !(err instanceof TypeError) && /Invalid application data directory/.test(err.message));
+  }
 });
 
 test('external navigation allowlist requires https, forbids credentials/blob schemes, and scopes GitHub/Pages paths', () => {
